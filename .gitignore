@@ -1,0 +1,13 @@
+browser_profile/
+submitted.log
+otj_failure.png
+otj_error.log
+__pycache__/
+/.venv/
+/browser_profile/
+/otj_entries.csv
+/submitted.log
+/otj_failure.png
+/otj_error.log
+/__pycache__/
+*.py[cod]
