@@ -16,7 +16,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import (
@@ -529,10 +529,12 @@ def save_and_wait(page: Page, button_name: str, entry: Entry) -> None:
         append_log(LOG_PATH, entry, "confirmed")
 
 
-def print_entries(entries: Iterable[Entry]) -> None:
+def print_entries(
+    entries: Iterable[Entry], emit: Callable[[str], None] = print
+) -> None:
     for number, entry in enumerate(entries, start=1):
         name = entry.evidence_name if entry.evidence_name else "(blank)"
-        print(
+        emit(
             f"{number}. CSV row {entry.row_number}: {entry.entry_date.isoformat()}, "
             f"{entry.hours}h {entry.minutes}m, {entry.evidence_type}, "
             f"{entry.sub_type}, name={name!r}, "
@@ -540,7 +542,12 @@ def print_entries(entries: Iterable[Entry]) -> None:
         )
 
 
-def run(args: argparse.Namespace) -> int:
+def run(
+    args: argparse.Namespace,
+    emit: Callable[[str], None] = print,
+    confirm_submit: Callable[[list[Entry]], bool] | None = None,
+    review_filled: Callable[[int], None] | None = None,
+) -> int:
     entries = read_entries(args.csv)
     log = read_log(LOG_PATH)
     pending: list[Entry] = []
@@ -556,14 +563,14 @@ def run(args: argparse.Namespace) -> int:
         seen_keys.add(entry.key)
         pending.append(entry)
     if skipped_uncertain:
-        print(
+        emit(
             f"Skipped {skipped_uncertain} row(s) with an attempting/uncertain "
             "submitted.log record. Verify those in the portal before editing the log."
         )
     if args.limit is not None:
         pending = pending[: args.limit]
     if not pending:
-        print("No pending CSV rows to process.")
+        emit("No pending CSV rows to process.")
         return 0
 
     if args.submit and any(
@@ -575,15 +582,20 @@ def run(args: argparse.Namespace) -> int:
             "the word PLACEHOLDER."
         )
     if args.submit:
-        print("Entries that would be submitted:")
-        print_entries(pending)
-        if input("Type YES to confirm submission: ").strip() != "YES":
-            print("Submission cancelled.")
+        emit("Entries that would be submitted:")
+        print_entries(pending, emit)
+        confirmed = (
+            confirm_submit(pending)
+            if confirm_submit is not None
+            else input("Type YES to confirm submission: ").strip() == "YES"
+        )
+        if not confirmed:
+            emit("Submission cancelled.")
             return 0
     else:
-        print("Dry run: only the first pending row will be filled; nothing is saved.")
+        emit("Dry run: only the first pending row will be filled; nothing is saved.")
 
-    print(
+    emit(
         "Attaching to the dedicated Brave window. This script will not open a "
         "browser tab or handle login/CAPTCHA."
     )
@@ -594,9 +606,8 @@ def run(args: argparse.Namespace) -> int:
             )
         except Exception as exc:
             raise RuntimeError(
-                f"Could not connect to {CDP_URL}. Start Brave with run.bat, "
-                "finish login and CAPTCHA manually, open the OTJ form, then "
-                "press Enter in run.bat."
+                f"Could not connect to {CDP_URL}. Start the dedicated Brave "
+                "window, finish login and CAPTCHA manually, and open the OTJ form."
             ) from exc
         page: Page | None = None
         try:
@@ -606,14 +617,17 @@ def run(args: argparse.Namespace) -> int:
             if not args.submit:
                 entry = pending[0]
                 fill_form(page, entry)
-                print(
+                emit(
                     f"Filled CSV row {entry.row_number} for review. "
                     "No save button was clicked."
                 )
-                input(
-                    "Review the form in Brave; press Enter to disconnect "
-                    "(Brave will remain open): "
-                )
+                if review_filled is not None:
+                    review_filled(entry.row_number)
+                else:
+                    input(
+                        "Review the form in Brave; press Enter to disconnect "
+                        "(Brave will remain open): "
+                    )
                 return 0
 
             for index, entry in enumerate(pending):
@@ -636,7 +650,7 @@ def run(args: argparse.Namespace) -> int:
                         and previous_snapshot["hours"] == str(previous_entry.hours)
                         and previous_snapshot["minutes"] == str(previous_entry.minutes)
                     )
-                    print(
+                    emit(
                         "Save and duplicate prefilled the prior row's values: "
                         + ("yes" if prefilled else "no/partially")
                     )
@@ -644,19 +658,19 @@ def run(args: argparse.Namespace) -> int:
                 fill_form(page, entry)
                 final_row = index == len(pending) - 1
                 button_name = "Save and return" if final_row else "Save and duplicate"
-                print(
+                emit(
                     f"Submitting CSV row {entry.row_number} using {button_name!r}."
                 )
                 save_and_wait(page, button_name, entry)
-                print(f"Portal navigation confirmed CSV row {entry.row_number}.")
+                emit(f"Portal navigation confirmed CSV row {entry.row_number}.")
             return 0
         except Exception:
             if page is not None:
                 try:
                     page.screenshot(path=str(FAILURE_SCREENSHOT), full_page=True)
-                    print(f"Failure screenshot saved to {FAILURE_SCREENSHOT}")
+                    emit(f"Failure screenshot saved to {FAILURE_SCREENSHOT}")
                 except Exception as screenshot_error:
-                    print(f"Could not capture failure screenshot: {screenshot_error}")
+                    emit(f"Could not capture failure screenshot: {screenshot_error}")
             raise
         finally:
             # Closing a CDP-connected browser disconnects Playwright while
@@ -680,7 +694,7 @@ def main() -> int:
     parser.add_argument(
         "--attach",
         action="store_true",
-        help="attach to the open OTJ tab in Brave started by run.bat",
+        help="attach to the open OTJ tab in the dedicated Brave window",
     )
     parser.add_argument(
         "--limit",
