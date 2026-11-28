@@ -129,11 +129,11 @@ environment, you can also run the original command-line interface:
 .\.venv\Scripts\python.exe otj_log.py --attach --browser edge
 ```
 
-Use `--browser brave` to attach to Brave. The CLI defaults to Brave if
-`--browser` is omitted. Add `--submit` to show the pending entries and require
-the interactive `YES` confirmation before saving; without it, the CLI runs a
-dry run and fills only the first pending entry. `--limit N` limits the number
-of pending entries processed.
+The CLI defaults to Edge. Use `--browser brave` to attach to Brave instead.
+Add `--submit` to show the pending entries and require the interactive `YES`
+confirmation before saving; without it, the CLI runs a dry run and fills only
+the first pending entry. `--limit N` limits the number of pending entries
+processed.
 
 ## Troubleshooting
 
