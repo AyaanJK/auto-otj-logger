@@ -1,5 +1,7 @@
 browser_profile/
 submitted.log
+submission_history.csv
+gui_theme.txt
 otj_failure.png
 otj_error.log
 __pycache__/
@@ -7,6 +9,8 @@ __pycache__/
 /browser_profile/
 /otj_entries.csv
 /submitted.log
+/submission_history.csv
+/gui_theme.txt
 /otj_failure.png
 /otj_error.log
 /__pycache__/
