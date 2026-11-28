@@ -710,7 +710,7 @@ def run(
     confirm_submit: Callable[[list[Entry]], bool] | None = None,
     review_filled: Callable[[int], None] | None = None,
 ) -> int:
-    browser_choice = getattr(args, "browser", "brave")
+    browser_choice = getattr(args, "browser", "edge")
     cdp_url = browser_cdp_url(browser_choice)
     browser_name = BROWSER_NAMES[browser_choice]
     entries = read_entries(args.csv)
@@ -869,8 +869,8 @@ def main() -> int:
     parser.add_argument(
         "--browser",
         choices=SUPPORTED_BROWSERS,
-        default="brave",
-        help="browser to attach to (default: brave)",
+        default="edge",
+        help="browser to attach to (default: edge)",
     )
     parser.add_argument(
         "--limit",
