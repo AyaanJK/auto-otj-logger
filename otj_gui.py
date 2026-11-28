@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import queue
 import subprocess
 import threading
@@ -30,6 +32,24 @@ import sv_ttk
 BRAVE_DEFAULT = Path(
     r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"
 )
+EDGE_CANDIDATES = tuple(
+    Path(root) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+    for root in (
+        os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+        os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+        os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")),
+    )
+)
+EDGE_DEFAULT = next(
+    (path for path in EDGE_CANDIDATES if path.is_file()), EDGE_CANDIDATES[0]
+)
+BROWSER_PROFILE_DIRS = {
+    "brave": "browser_profile",
+    "edge": "edge_browser_profile",
+}
+BROWSER_KEYS_BY_NAME = {
+    name: key for key, name in otj_log.BROWSER_NAMES.items()
+}
 START_URL = "https://learn.filearn.co.uk/"
 THEME_PATH = Path(__file__).resolve().parent / "gui_theme.txt"
 ALL_BATCHES = "All batches"
@@ -74,7 +94,18 @@ class OtjLoggerApp:
         self.events: queue.Queue[Callable[[], None]] = queue.Queue()
         self.running = False
         self.csv_path = StringVar(value=str(otj_log.CSV_PATH))
-        self.brave_path = StringVar(value=str(BRAVE_DEFAULT))
+        default_browser = "edge" if EDGE_DEFAULT.is_file() else "brave"
+        self.browser_choice = StringVar(
+            value=otj_log.BROWSER_NAMES[default_browser]
+        )
+        self.browser_paths: dict[str, Path] = {
+            "brave": BRAVE_DEFAULT,
+            "edge": EDGE_DEFAULT,
+        }
+        self.browser_path = StringVar(
+            value=str(self.browser_paths[default_browser])
+        )
+        self.active_browser = default_browser
         self.limit = StringVar()
         self.history_from = StringVar(value=ALL_DATES)
         self.history_to = StringVar(value=ALL_DATES)
@@ -137,21 +168,45 @@ class OtjLoggerApp:
             row=0, column=2, padx=(10, 0), pady=5
         )
 
-        ttk.Label(settings, text="Brave executable").grid(
+        ttk.Label(settings, text="Browser").grid(
             row=1, column=0, sticky="w", padx=(0, 10), pady=5
         )
-        ttk.Entry(settings, textvariable=self.brave_path).grid(
-            row=1, column=1, sticky="ew", pady=5
+        self.browser_combo = ttk.Combobox(
+            settings,
+            textvariable=self.browser_choice,
+            values=tuple(otj_log.BROWSER_NAMES.values()),
+            state="readonly",
+            width=20,
         )
-        ttk.Button(settings, text="Browse...", command=self._browse_brave).grid(
-            row=1, column=2, padx=(10, 0), pady=5
+        self.browser_combo.grid(row=1, column=1, sticky="w", pady=5)
+        self.browser_combo.bind(
+            "<<ComboboxSelected>>", self._on_browser_changed
+        )
+
+        ttk.Label(settings, text="Browser executable").grid(
+            row=2, column=0, sticky="w", padx=(0, 10), pady=5
+        )
+        self.browser_executable_entry = ttk.Entry(
+            settings, textvariable=self.browser_path
+        )
+        self.browser_executable_entry.grid(
+            row=2, column=1, sticky="ew", pady=5
+        )
+        self.browser_browse_button = ttk.Button(
+            settings, text="Browse...", command=self._browse_browser
+        )
+        self.browser_browse_button.grid(
+            row=2, column=2, padx=(10, 0), pady=5
         )
 
         setup = ttk.Frame(settings)
-        setup.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 2))
-        ttk.Button(
-            setup, text="Start dedicated Brave window", command=self.start_brave
-        ).pack(side="left")
+        setup.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 2))
+        self.start_browser_button = ttk.Button(
+            setup,
+            text="Start dedicated browser window",
+            command=self.start_browser,
+        )
+        self.start_browser_button.pack(side="left")
         ttk.Label(
             setup,
             text="Sign in, complete any CAPTCHA, then open the New Learning Log form.",
@@ -420,13 +475,31 @@ class OtjLoggerApp:
             self.csv_path.set(selected)
             self.refresh_all()
 
-    def _browse_brave(self) -> None:
+    def _selected_browser_key(self) -> str:
+        try:
+            return BROWSER_KEYS_BY_NAME[self.browser_choice.get()]
+        except KeyError as exc:
+            raise ValueError(
+                f"unsupported browser selection: {self.browser_choice.get()!r}"
+            ) from exc
+
+    def _on_browser_changed(self, _event: object) -> None:
+        if getattr(_event, "widget", None) is not self.browser_combo:
+            return
+        self.browser_paths[self.active_browser] = Path(self.browser_path.get())
+        selected_browser = self._selected_browser_key()
+        self.active_browser = selected_browser
+        self.browser_path.set(str(self.browser_paths[selected_browser]))
+
+    def _browse_browser(self) -> None:
+        browser_name = self.browser_choice.get()
         selected = filedialog.askopenfilename(
-            title="Choose Brave executable",
+            title=f"Choose {browser_name} executable",
             filetypes=(("Applications", "*.exe"), ("All files", "*.*")),
         )
         if selected:
-            self.brave_path.set(selected)
+            self.browser_path.set(selected)
+            self.browser_paths[self._selected_browser_key()] = Path(selected)
 
     def _append_activity(self, text: str) -> None:
         self.activity.configure(state="normal")
@@ -747,35 +820,71 @@ class OtjLoggerApp:
         description.configure(state="disabled")
         description.pack(fill="both", expand=True, padx=16, pady=14)
 
-    def start_brave(self) -> None:
-        executable = Path(self.brave_path.get()).expanduser()
+    def start_browser(self) -> None:
+        browser_choice = self._selected_browser_key()
+        browser_name = otj_log.BROWSER_NAMES[browser_choice]
+        executable = Path(self.browser_path.get()).expanduser()
         if not executable.is_file():
             messagebox.showerror(
-                "Brave not found",
-                "Choose the location of brave.exe before starting the browser.",
+                f"{browser_name} not found",
+                f"Choose the location of the {browser_name} executable.",
                 parent=self.root,
             )
             return
+        cdp_url = otj_log.browser_cdp_url(browser_choice)
         try:
-            with urllib.request.urlopen(f"{otj_log.CDP_URL}/json/version", timeout=1):
+            with urllib.request.urlopen(f"{cdp_url}/json/version", timeout=1) as response:
+                browser_info = json.load(response)
+                if not isinstance(browser_info, dict):
+                    raise ValueError("browser details were not a JSON object")
+                browser_product = str(browser_info.get("Browser", "")).lower()
+                expected_products = {
+                    "brave": ("brave",),
+                    "edge": ("edge", "edg/"),
+                }[browser_choice]
+                if not any(
+                    product in browser_product for product in expected_products
+                ):
+                    messagebox.showerror(
+                        "Unexpected browser on debugging port",
+                        f"Port {cdp_url.rsplit(':', 1)[-1]} is responding as "
+                        f"{browser_info.get('Browser', 'an unknown browser')}, "
+                        f"not {browser_name}. The app will not attach to it.",
+                        parent=self.root,
+                    )
+                    return
                 if not messagebox.askyesno(
                     "Browser already running",
-                    "A browser is already listening on the local debugging port. "
-                    "Reuse it only if it is your dedicated OTJ Brave window.",
+                    f"A {browser_name} session is already listening on its "
+                    "local debugging port. Reuse it only if it is the dedicated "
+                    "OTJ browser window.",
                     parent=self.root,
                 ):
                     return
-                self._append_activity("Using the existing local Brave connection.")
+                self._append_activity(
+                    f"Using the existing local {browser_name} connection."
+                )
                 return
+        except ValueError as exc:
+            messagebox.showerror(
+                "Could not identify browser session",
+                f"Could not read browser details from {cdp_url}: {exc}",
+                parent=self.root,
+            )
+            return
         except OSError:
             pass
 
-        profile = Path(__file__).resolve().parent / "browser_profile"
+        profile = (
+            Path(__file__).resolve().parent
+            / BROWSER_PROFILE_DIRS[browser_choice]
+        )
+        port = otj_log.BROWSER_CDP_PORTS[browser_choice]
         try:
             subprocess.Popen(
                 [
                     str(executable),
-                    "--remote-debugging-port=9222",
+                    f"--remote-debugging-port={port}",
                     f"--user-data-dir={profile}",
                     "--no-first-run",
                     "--start-maximized",
@@ -784,10 +893,13 @@ class OtjLoggerApp:
                 cwd=str(Path(__file__).resolve().parent),
             )
         except OSError as exc:
-            messagebox.showerror("Could not start Brave", str(exc), parent=self.root)
+            messagebox.showerror(
+                f"Could not start {browser_name}", str(exc), parent=self.root
+            )
             return
         self._append_activity(
-            "Started a dedicated Brave profile. Log in and open the OTJ evidence form."
+            f"Started a dedicated {browser_name} profile. Log in and open the "
+            "OTJ evidence form."
         )
 
     def _get_limit(self) -> int | None:
@@ -824,8 +936,10 @@ class OtjLoggerApp:
             csv=Path(self.csv_path.get()).expanduser(),
             submit=submit,
             attach=True,
+            browser=self._selected_browser_key(),
             limit=limit,
         )
+        self.active_browser = args.browser
         threading.Thread(
             target=self._run_worker, args=(args,), daemon=True
         ).start()
@@ -940,11 +1054,13 @@ class OtjLoggerApp:
 
     def _review_filled(self, row_number: int) -> None:
         completed = threading.Event()
+        browser_name = otj_log.BROWSER_NAMES[self.active_browser]
 
         def show_review() -> None:
             messagebox.showinfo(
                 "Review dry run",
-                f"CSV row {row_number} has been filled in Brave. Review it there; "
+                f"CSV row {row_number} has been filled in {browser_name}. "
+                "Review it there; "
                 "nothing has been saved. Select OK to disconnect.",
                 parent=self.root,
             )
@@ -972,6 +1088,10 @@ class OtjLoggerApp:
         self.refresh_button.configure(state=state)
         self.dry_run_button.configure(state=state)
         self.submit_button.configure(state=state)
+        self.browser_combo.configure(state="disabled" if running else "readonly")
+        self.browser_executable_entry.configure(state=state)
+        self.browser_browse_button.configure(state=state)
+        self.start_browser_button.configure(state=state)
 
     def _close(self) -> None:
         if self.running:

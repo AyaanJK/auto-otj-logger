@@ -1,4 +1,4 @@
-"""Fill First Intuition OTJ evidence forms from a CSV in an attached Brave tab."""
+"""Fill First Intuition OTJ evidence forms from a CSV in an attached browser tab."""
 
 from __future__ import annotations
 
@@ -29,9 +29,12 @@ from playwright.sync_api import (
 )
 
 
-# Public-safe URL pattern; open the account-specific form manually in Brave.
+# Public-safe URL pattern; open the account-specific form manually in a browser.
 FORM_URL = "https://learn.filearn.co.uk/totara/evidence/create.php?typeid=11"
 CDP_URL = "http://127.0.0.1:9222"
+SUPPORTED_BROWSERS = ("brave", "edge")
+BROWSER_NAMES = {"brave": "Brave", "edge": "Microsoft Edge"}
+BROWSER_CDP_PORTS = {"brave": 9222, "edge": 9223}
 CSV_PATH = Path(__file__).resolve().parent / "otj_entries.csv"
 LOG_PATH = Path(__file__).resolve().parent / "submitted.log"
 HISTORY_PATH = Path(__file__).resolve().parent / "submission_history.csv"
@@ -59,10 +62,21 @@ REQUIRED_COLUMNS = ("date", "hours", "evidence_type", "sub_type", "description")
 ALLOWED_COLUMNS = set(REQUIRED_COLUMNS) | {"evidence_name"}
 FORM_HEADING = "New Learning Log evidence item"
 EDITOR_HELP = (
-    "If Brave blocked the editor, allow JavaScript for learn.filearn.co.uk "
+    "If the browser blocked the editor, allow JavaScript for learn.filearn.co.uk "
     "in that site's settings and reload. If the editor still cannot initialize, "
     "allow cookies/site data for this site only; do not disable Shields globally."
 )
+
+
+def browser_cdp_url(browser: str) -> str:
+    try:
+        port = BROWSER_CDP_PORTS[browser]
+    except KeyError as exc:
+        raise ValueError(
+            f"unsupported browser {browser!r}; choose from "
+            f"{', '.join(SUPPORTED_BROWSERS)}"
+        ) from exc
+    return f"http://127.0.0.1:{port}"
 
 
 @dataclass(frozen=True)
@@ -603,7 +617,7 @@ def attached_form_page(browser: Browser) -> Page:
         ]
         raise RuntimeError(
             "Could not uniquely select the active OTJ form tab. Leave exactly "
-            "one matching tab active in the dedicated Brave window, then run "
+            "one matching tab active in the dedicated browser window, then run "
             "run.bat again. Open tabs: "
             + (", ".join(pages) if pages else "(none)")
         )
@@ -696,6 +710,9 @@ def run(
     confirm_submit: Callable[[list[Entry]], bool] | None = None,
     review_filled: Callable[[int], None] | None = None,
 ) -> int:
+    browser_choice = getattr(args, "browser", "brave")
+    cdp_url = browser_cdp_url(browser_choice)
+    browser_name = BROWSER_NAMES[browser_choice]
     entries = read_entries(args.csv)
     log = read_log(LOG_PATH)
     pending: list[Entry] = []
@@ -747,18 +764,20 @@ def run(
         emit("Dry run: only the first pending row will be filled; nothing is saved.")
 
     emit(
-        "Attaching to the dedicated Brave window. This script will not open a "
+        f"Attaching to the dedicated {browser_name} window. "
+        "This script will not open a "
         "browser tab or handle login/CAPTCHA."
     )
     with sync_playwright() as playwright:
         try:
             browser = playwright.chromium.connect_over_cdp(
-                CDP_URL, timeout=10_000
+                cdp_url, timeout=10_000
             )
         except Exception as exc:
             raise RuntimeError(
-                f"Could not connect to {CDP_URL}. Start the dedicated Brave "
-                "window, finish login and CAPTCHA manually, and open the OTJ form."
+                f"Could not connect to {cdp_url}. Start the dedicated "
+                f"{browser_name} window, finish login and CAPTCHA manually, "
+                "and open the OTJ form."
             ) from exc
         page: Page | None = None
         try:
@@ -776,8 +795,8 @@ def run(
                     review_filled(entry.row_number)
                 else:
                     input(
-                        "Review the form in Brave; press Enter to disconnect "
-                        "(Brave will remain open): "
+                        f"Review the form in {browser_name}; press Enter to "
+                        f"disconnect ({browser_name} will remain open): "
                     )
                 return 0
 
@@ -825,7 +844,7 @@ def run(
             raise
         finally:
             # Closing a CDP-connected browser disconnects Playwright while
-            # leaving the user-launched Brave process and its tabs open.
+            # leaving the user-launched browser process and its tabs open.
             browser.close()
 
 
@@ -845,7 +864,13 @@ def main() -> int:
     parser.add_argument(
         "--attach",
         action="store_true",
-        help="attach to the open OTJ tab in the dedicated Brave window",
+        help="attach to the open OTJ tab in the dedicated browser window",
+    )
+    parser.add_argument(
+        "--browser",
+        choices=SUPPORTED_BROWSERS,
+        default="brave",
+        help="browser to attach to (default: brave)",
     )
     parser.add_argument(
         "--limit",
@@ -854,7 +879,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     if not args.attach:
-        parser.error("start Brave with run.bat; direct browser launch is disabled")
+        parser.error("start a browser with run.bat; direct browser launch is disabled")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
     try:
