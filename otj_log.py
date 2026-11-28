@@ -11,6 +11,7 @@ import re
 import sys
 import time
 import traceback
+import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -33,6 +34,7 @@ FORM_URL = "https://learn.filearn.co.uk/totara/evidence/create.php?typeid=11"
 CDP_URL = "http://127.0.0.1:9222"
 CSV_PATH = Path(__file__).resolve().parent / "otj_entries.csv"
 LOG_PATH = Path(__file__).resolve().parent / "submitted.log"
+HISTORY_PATH = Path(__file__).resolve().parent / "submission_history.csv"
 FAILURE_SCREENSHOT = Path(__file__).resolve().parent / "otj_failure.png"
 ERROR_LOG_PATH = Path(__file__).resolve().parent / "otj_error.log"
 
@@ -89,6 +91,28 @@ class Entry:
     @property
     def minutes(self) -> int:
         return self.duration_minutes % 60
+
+
+@dataclass(frozen=True)
+class SubmissionRecord:
+    status: str
+    submitted_at: datetime | None
+    batch_id: str
+    entry_date: date
+    duration_minutes: int
+    evidence_type: str
+    sub_type: str
+    evidence_name: str
+    description: str
+    description_hash: str
+
+    @property
+    def key(self) -> tuple[str, int, str]:
+        return (
+            self.entry_date.isoformat(),
+            self.duration_minutes,
+            self.description_hash,
+        )
 
 
 class VisibleTextParser(HTMLParser):
@@ -220,7 +244,8 @@ def read_log(path: Path) -> dict[tuple[str, int, str], str]:
         with path.open("r", encoding="utf-8", newline="") as log_file:
             reader = csv.DictReader(log_file, delimiter="\t")
             expected = {"status", "date", "duration_minutes", "description_sha256"}
-            if set(reader.fieldnames or []) != expected:
+            fieldnames = reader.fieldnames or []
+            if len(fieldnames) != len(expected) or set(fieldnames) != expected:
                 raise ValueError("unexpected submitted.log format")
             records: dict[tuple[str, int, str], str] = {}
             for record in reader:
@@ -246,6 +271,122 @@ def append_log(path: Path, entry: Entry, status: str) -> None:
         writer.writerow((status, *entry.key))
         log_file.flush()
         os.fsync(log_file.fileno())
+
+
+def read_submission_history(path: Path) -> list[SubmissionRecord]:
+    if not path.exists():
+        return []
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as history_file:
+            reader = csv.DictReader(history_file)
+            expected = {
+                "submitted_at",
+                "batch_id",
+                "status",
+                "date",
+                "duration_minutes",
+                "evidence_type",
+                "sub_type",
+                "evidence_name",
+                "description",
+                "description_sha256",
+            }
+            fieldnames = reader.fieldnames or []
+            if len(fieldnames) != len(expected) or set(fieldnames) != expected:
+                raise ValueError("unexpected submission history format")
+
+            records: list[SubmissionRecord] = []
+            for row_number, record in enumerate(reader, start=2):
+                if None in record or any(value is None for value in record.values()):
+                    raise ValueError(
+                        f"row {row_number}: incomplete submission history record"
+                    )
+                if record["status"] != "confirmed":
+                    raise ValueError(
+                        f"row {row_number}: unexpected submission history status"
+                    )
+                if not record["batch_id"]:
+                    raise ValueError(
+                        f"row {row_number}: submission batch ID is missing"
+                    )
+                submitted_at = datetime.fromisoformat(record["submitted_at"])
+                if submitted_at.tzinfo is None:
+                    raise ValueError(
+                        f"row {row_number}: submission time has no timezone"
+                    )
+                duration_minutes = int(record["duration_minutes"])
+                if duration_minutes < 0:
+                    raise ValueError(
+                        f"row {row_number}: duration must not be negative"
+                    )
+                records.append(
+                    SubmissionRecord(
+                        status=record["status"],
+                        submitted_at=submitted_at,
+                        batch_id=record["batch_id"],
+                        entry_date=date.fromisoformat(record["date"]),
+                        duration_minutes=duration_minutes,
+                        evidence_type=record["evidence_type"],
+                        sub_type=record["sub_type"],
+                        evidence_name=record["evidence_name"],
+                        description=record["description"],
+                        description_hash=record["description_sha256"],
+                    )
+                )
+            return records
+    except (OSError, KeyError, ValueError) as exc:
+        raise ValueError(f"could not read {path}: {exc}") from exc
+
+
+def append_submission_history(
+    path: Path,
+    entry: Entry,
+    batch_id: str,
+    submitted_at: datetime | None = None,
+) -> None:
+    if not batch_id:
+        raise ValueError("submission batch ID is required")
+    if submitted_at is None:
+        submitted_at = datetime.now().astimezone()
+    if submitted_at.tzinfo is None:
+        raise ValueError("submission time must include a timezone")
+
+    needs_header = not path.exists() or path.stat().st_size == 0
+    if not needs_header:
+        read_submission_history(path)
+    with path.open("a", encoding="utf-8", newline="") as history_file:
+        writer = csv.writer(history_file, lineterminator="\n")
+        if needs_header:
+            writer.writerow(
+                (
+                    "submitted_at",
+                    "batch_id",
+                    "status",
+                    "date",
+                    "duration_minutes",
+                    "evidence_type",
+                    "sub_type",
+                    "evidence_name",
+                    "description",
+                    "description_sha256",
+                )
+            )
+        writer.writerow(
+            (
+                submitted_at.isoformat(timespec="seconds"),
+                batch_id,
+                "confirmed",
+                entry.entry_date.isoformat(),
+                entry.duration_minutes,
+                entry.evidence_type,
+                entry.sub_type,
+                entry.evidence_name,
+                entry.description,
+                entry.description_hash,
+            )
+        )
+        history_file.flush()
+        os.fsync(history_file.fileno())
 
 
 def labeled_control(page: Page, text: str, exact: bool = False) -> Locator:
@@ -481,10 +622,16 @@ def attached_form_page(browser: Browser) -> Page:
     return page
 
 
-def save_and_wait(page: Page, button_name: str, entry: Entry) -> None:
+def save_and_wait(
+    page: Page, button_name: str, entry: Entry, batch_id: str
+) -> None:
     button = page.get_by_role("button", name=button_name, exact=True)
     if button.count() != 1 or not button.is_visible():
         raise RuntimeError(f"could not identify the {button_name!r} button")
+
+    def record_confirmed_submission() -> None:
+        append_submission_history(HISTORY_PATH, entry, batch_id)
+        append_log(LOG_PATH, entry, "confirmed")
 
     # Persist an attempt before clicking so a crash cannot cause a blind retry.
     append_log(LOG_PATH, entry, "attempting")
@@ -512,7 +659,7 @@ def save_and_wait(page: Page, button_name: str, entry: Entry) -> None:
                 "Save and duplicate navigated, but a fresh evidence form was not "
                 "identified. The row is marked uncertain in submitted.log."
             )
-        append_log(LOG_PATH, entry, "confirmed")
+        record_confirmed_submission()
     else:
         if form_is_ready(page):
             append_log(LOG_PATH, entry, "uncertain")
@@ -526,7 +673,7 @@ def save_and_wait(page: Page, button_name: str, entry: Entry) -> None:
                 "Save and return redirected to the login page. The row is marked "
                 "uncertain in submitted.log; verify it manually."
             )
-        append_log(LOG_PATH, entry, "confirmed")
+        record_confirmed_submission()
 
 
 def print_entries(
@@ -535,7 +682,8 @@ def print_entries(
     for number, entry in enumerate(entries, start=1):
         name = entry.evidence_name if entry.evidence_name else "(blank)"
         emit(
-            f"{number}. CSV row {entry.row_number}: {entry.entry_date.isoformat()}, "
+            f"{number}. CSV row {entry.row_number}: "
+            f"{entry.entry_date.strftime('%d/%m/%Y')}, "
             f"{entry.hours}h {entry.minutes}m, {entry.evidence_type}, "
             f"{entry.sub_type}, name={name!r}, "
             f"description={entry.description!r}"
@@ -592,7 +740,10 @@ def run(
         if not confirmed:
             emit("Submission cancelled.")
             return 0
+        batch_id = uuid.uuid4().hex[:12].upper()
+        emit(f"Submission batch: {batch_id}")
     else:
+        batch_id = ""
         emit("Dry run: only the first pending row will be filled; nothing is saved.")
 
     emit(
@@ -661,7 +812,7 @@ def run(
                 emit(
                     f"Submitting CSV row {entry.row_number} using {button_name!r}."
                 )
-                save_and_wait(page, button_name, entry)
+                save_and_wait(page, button_name, entry, batch_id)
                 emit(f"Portal navigation confirmed CSV row {entry.row_number}.")
             return 0
         except Exception:

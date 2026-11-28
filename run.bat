@@ -10,10 +10,10 @@ if not exist "%PYTHON%" (
     if errorlevel 1 goto setup_failed
 )
 
-"%PYTHON%" -c "import playwright" >nul 2>&1
+"%PYTHON%" -c "import playwright, sv_ttk" >nul 2>&1
 if errorlevel 1 (
-    echo Installing Playwright...
-    "%PYTHON%" -m pip install playwright
+    echo Installing GUI and browser dependencies...
+    "%PYTHON%" -m pip install playwright sv-ttk
     if errorlevel 1 goto setup_failed
 )
 

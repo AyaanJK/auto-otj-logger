@@ -8,11 +8,13 @@ import subprocess
 import threading
 import traceback
 import urllib.request
+from datetime import date, datetime
 from pathlib import Path
 from tkinter import (
     END,
     StringVar,
     Tk,
+    Text,
     Toplevel,
     filedialog,
     messagebox,
@@ -22,91 +24,159 @@ from tkinter import (
 from typing import Callable
 
 import otj_log
+import sv_ttk
 
 
 BRAVE_DEFAULT = Path(
     r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"
 )
 START_URL = "https://learn.filearn.co.uk/"
+THEME_PATH = Path(__file__).resolve().parent / "gui_theme.txt"
+ALL_BATCHES = "All batches"
+ALL_DATES = "Any date"
+LEGACY_BATCH = "Legacy / unknown"
+
+
+def read_theme_preference(path: Path) -> str:
+    try:
+        theme = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return "light"
+    except OSError as exc:
+        raise ValueError(f"could not read theme preference {path}: {exc}") from exc
+    if theme not in {"light", "dark"}:
+        raise ValueError(f"invalid theme preference in {path}")
+    return theme
+
+
+def write_theme_preference(path: Path, theme: str) -> None:
+    if theme not in {"light", "dark"}:
+        raise ValueError(f"unsupported theme preference: {theme}")
+    try:
+        path.write_text(theme + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"could not save theme preference {path}: {exc}") from exc
 
 
 class OtjLoggerApp:
     def __init__(self, root: Tk) -> None:
         self.root = root
         self.root.title("Auto OTJ Logger")
-        self.root.geometry("1100x760")
-        self.root.minsize(850, 600)
+        self.root.geometry("1180x800")
+        self.root.minsize(900, 640)
+        try:
+            self.theme_name = read_theme_preference(THEME_PATH)
+        except ValueError as exc:
+            self.theme_name = "light"
+            messagebox.showerror("Theme preference error", str(exc), parent=self.root)
+        sv_ttk.set_theme(self.theme_name)
+        self._configure_styles()
         self.events: queue.Queue[Callable[[], None]] = queue.Queue()
         self.running = False
         self.csv_path = StringVar(value=str(otj_log.CSV_PATH))
         self.brave_path = StringVar(value=str(BRAVE_DEFAULT))
         self.limit = StringVar()
+        self.history_from = StringVar(value=ALL_DATES)
+        self.history_to = StringVar(value=ALL_DATES)
+        self.history_batch = StringVar(value=ALL_BATCHES)
+        self.history_records: list[otj_log.SubmissionRecord] = []
+        self.visible_history: list[otj_log.SubmissionRecord] = []
+        self.history_sort_column = "submitted_at"
+        self.history_sort_reverse = True
 
         self._build_ui()
+        self._apply_theme()
         self.refresh_entries()
+        self.refresh_history()
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self.root.after(100, self._drain_events)
 
     def _build_ui(self) -> None:
-        container = ttk.Frame(self.root, padding=14)
+        notebook = ttk.Notebook(self.root)
+        notebook.pack(fill="both", expand=True)
+        logger_tab = ttk.Frame(notebook)
+        history_tab = ttk.Frame(notebook, padding=(22, 18))
+        notebook.add(logger_tab, text="Logger")
+        notebook.add(history_tab, text="Submission history")
+
+        container = ttk.Frame(logger_tab, padding=(22, 18))
         container.pack(fill="both", expand=True)
         container.columnconfigure(1, weight=1)
-        container.rowconfigure(5, weight=1)
-        container.rowconfigure(8, weight=1)
+        container.rowconfigure(4, weight=3)
+        container.rowconfigure(7, weight=1)
 
+        header = ttk.Frame(container)
+        header.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 16))
+        header.columnconfigure(0, weight=1)
         ttk.Label(
-            container, text="Auto OTJ Logger", font=("Segoe UI", 18, "bold")
-        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+            header, text="Auto OTJ Logger", style="Title.TLabel"
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            header,
+            text="Review your learning evidence, then safely fill or submit it.",
+            style="Subtitle.TLabel",
+        ).grid(row=1, column=0, sticky="w", pady=(2, 0))
+        self.theme_button = ttk.Button(
+            header, text="Switch to dark", command=self._toggle_theme
+        )
+        self.theme_button.grid(row=0, column=1, rowspan=2, sticky="e", padx=(12, 0))
 
-        ttk.Label(container, text="Entries CSV").grid(
-            row=1, column=0, sticky="w", padx=(0, 8), pady=4
+        settings = ttk.LabelFrame(
+            container, text="Configuration", padding=(14, 10)
         )
-        ttk.Entry(container, textvariable=self.csv_path).grid(
-            row=1, column=1, sticky="ew", pady=4
+        settings.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(0, 12))
+        settings.columnconfigure(1, weight=1)
+
+        ttk.Label(settings, text="Entries CSV").grid(
+            row=0, column=0, sticky="w", padx=(0, 10), pady=5
         )
-        ttk.Button(container, text="Browse...", command=self._browse_csv).grid(
-            row=1, column=2, padx=(8, 0), pady=4
+        ttk.Entry(settings, textvariable=self.csv_path).grid(
+            row=0, column=1, sticky="ew", pady=5
+        )
+        ttk.Button(settings, text="Browse...", command=self._browse_csv).grid(
+            row=0, column=2, padx=(10, 0), pady=5
         )
 
-        ttk.Label(container, text="Brave executable").grid(
-            row=2, column=0, sticky="w", padx=(0, 8), pady=4
+        ttk.Label(settings, text="Brave executable").grid(
+            row=1, column=0, sticky="w", padx=(0, 10), pady=5
         )
-        ttk.Entry(container, textvariable=self.brave_path).grid(
-            row=2, column=1, sticky="ew", pady=4
+        ttk.Entry(settings, textvariable=self.brave_path).grid(
+            row=1, column=1, sticky="ew", pady=5
         )
-        ttk.Button(container, text="Browse...", command=self._browse_brave).grid(
-            row=2, column=2, padx=(8, 0), pady=4
+        ttk.Button(settings, text="Browse...", command=self._browse_brave).grid(
+            row=1, column=2, padx=(10, 0), pady=5
         )
 
-        setup = ttk.Frame(container)
-        setup.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(6, 8))
+        setup = ttk.Frame(settings)
+        setup.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 2))
         ttk.Button(
             setup, text="Start dedicated Brave window", command=self.start_brave
         ).pack(side="left")
         ttk.Label(
             setup,
-            text="Log in, complete any CAPTCHA, and open the New Learning Log form.",
+            text="Sign in, complete any CAPTCHA, then open the New Learning Log form.",
+            style="Subtitle.TLabel",
             wraplength=760,
-        ).pack(side="left", padx=12)
+        ).pack(side="left", padx=14)
 
         actions = ttk.Frame(container)
-        actions.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(0, 8))
+        actions.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(0, 10))
         ttk.Label(actions, text="Max pending rows (blank = all):").pack(side="left")
         ttk.Entry(actions, textvariable=self.limit, width=8).pack(
-            side="left", padx=(6, 12)
+            side="left", padx=(8, 12)
         )
         self.refresh_button = ttk.Button(
-            actions, text="Refresh CSV", command=self.refresh_entries
+            actions, text="Refresh CSV", command=self.refresh_all
         )
-        self.refresh_button.pack(side="left")
+        self.refresh_button.pack(side="left", padx=(0, 8))
         self.dry_run_button = ttk.Button(
             actions, text="Dry run: fill one row", command=self.start_dry_run
         )
-        self.dry_run_button.pack(side="right", padx=(8, 0))
+        self.dry_run_button.pack(side="right")
         self.submit_button = ttk.Button(
             actions, text="Submit pending rows...", command=self.start_submit
         )
-        self.submit_button.pack(side="right")
+        self.submit_button.pack(side="right", padx=(0, 8))
 
         columns = ("date", "hours", "type", "name", "status", "description")
         self.entries = ttk.Treeview(
@@ -114,48 +184,231 @@ class OtjLoggerApp:
         )
         headings = {
             "date": ("Date", 95),
-            "hours": ("Hours", 65),
-            "type": ("Evidence type", 190),
-            "name": ("Evidence name", 180),
-            "status": ("Status", 125),
-            "description": ("Description", 380),
+            "hours": ("Hours", 75),
+            "type": ("Evidence type", 205),
+            "name": ("Evidence name", 190),
+            "status": ("Status", 130),
+            "description": ("Description", 420),
         }
         for column, (heading, width) in headings.items():
             self.entries.heading(column, text=heading)
             self.entries.column(column, width=width, minwidth=55, stretch=True)
-        self.entries.grid(row=5, column=0, columnspan=3, sticky="nsew")
+        self.entries.grid(row=4, column=0, columnspan=3, sticky="nsew")
         vertical = ttk.Scrollbar(
             container, orient="vertical", command=self.entries.yview
         )
-        vertical.grid(row=5, column=3, sticky="ns")
+        vertical.grid(row=4, column=3, sticky="ns")
         horizontal = ttk.Scrollbar(
             container, orient="horizontal", command=self.entries.xview
         )
-        horizontal.grid(row=6, column=0, columnspan=3, sticky="ew")
+        horizontal.grid(row=5, column=0, columnspan=3, sticky="ew")
         self.entries.configure(
             yscrollcommand=vertical.set, xscrollcommand=horizontal.set
         )
 
         self.summary = ttk.Label(container, text="No entries loaded")
-        self.summary.grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 4))
+        self.summary.grid(row=3, column=0, columnspan=4, sticky="w", pady=(0, 8))
 
         ttk.Label(container, text="Activity").grid(
-            row=8, column=0, columnspan=3, sticky="nw", pady=(4, 2)
+            row=6, column=0, columnspan=3, sticky="nw", pady=(12, 4)
         )
         self.activity = scrolledtext.ScrolledText(
-            container, height=7, wrap="word", state="disabled"
+            container,
+            height=6,
+            wrap="word",
+            state="disabled",
+            relief="flat",
+            borderwidth=0,
+            padx=10,
+            pady=8,
         )
-        self.activity.grid(row=9, column=0, columnspan=3, sticky="nsew")
-        container.rowconfigure(9, weight=1)
+        self.activity.grid(row=7, column=0, columnspan=4, sticky="nsew")
 
         ttk.Label(
             container,
             text=(
-                "Dry run never saves. Submission requires typing YES. "
-                "The automation only connects to the dedicated local Brave window."
+                "Dry run never saves  |  Submission requires typing YES  |  "
+                "Login and CAPTCHA are always handled by you"
             ),
+            style="Subtitle.TLabel",
+        ).grid(row=8, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        self._build_history_ui(history_tab)
+
+    def _build_history_ui(self, container: ttk.Frame) -> None:
+        container.columnconfigure(0, weight=1)
+        container.rowconfigure(4, weight=1)
+
+        ttk.Label(
+            container, text="Submission history", style="Title.TLabel"
+        ).grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(
+            container,
+            text=(
+                "Confirmed submissions are timestamped and grouped by submit "
+                "batch. Dates use DD/MM/YYYY. For older entries, the evidence "
+                "date is used because submission times were not recorded."
+            ),
+            style="Subtitle.TLabel",
             wraplength=1000,
-        ).grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 14))
+
+        filters = ttk.LabelFrame(container, text="Filter history", padding=12)
+        filters.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(0, 12))
+        ttk.Label(filters, text="Date from").grid(
+            row=0, column=0, sticky="w", padx=(0, 6)
+        )
+        self.history_from_box = ttk.Combobox(
+            filters,
+            textvariable=self.history_from,
+            state="readonly",
+            width=12,
+            values=(ALL_DATES,),
+        )
+        self.history_from_box.grid(
+            row=0, column=1, padx=(0, 14)
+        )
+        ttk.Label(filters, text="to").grid(row=0, column=2, padx=(0, 6))
+        self.history_to_box = ttk.Combobox(
+            filters,
+            textvariable=self.history_to,
+            state="readonly",
+            width=12,
+            values=(ALL_DATES,),
+        )
+        self.history_to_box.grid(
+            row=0, column=3, padx=(0, 14)
+        )
+        ttk.Label(filters, text="Batch").grid(row=0, column=4, padx=(0, 6))
+        self.history_batch_box = ttk.Combobox(
+            filters,
+            textvariable=self.history_batch,
+            state="readonly",
+            width=20,
+        )
+        self.history_batch_box.grid(row=0, column=5, padx=(0, 10))
+        self.history_batch_box.bind(
+            "<<ComboboxSelected>>", self._on_history_batch_selected
+        )
+        ttk.Button(
+            filters, text="Apply", command=self._populate_history
+        ).grid(row=0, column=6, padx=(0, 6))
+        ttk.Button(
+            filters, text="Clear", command=self._clear_history_filters
+        ).grid(row=0, column=7, padx=(0, 6))
+        ttk.Button(
+            filters, text="Refresh", command=self.refresh_history
+        ).grid(row=0, column=8)
+        for column in (1, 3, 5):
+            filters.columnconfigure(column, weight=1)
+
+        self.history_summary = ttk.Label(container, text="No submissions recorded")
+        self.history_summary.grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=(0, 6)
+        )
+
+        columns = (
+            "submitted_at",
+            "batch",
+            "status",
+            "entry_date",
+            "hours",
+            "evidence_type",
+            "name",
+            "description",
+        )
+        self.history_tree = ttk.Treeview(
+            container, columns=columns, show="headings", selectmode="browse"
+        )
+        headings = {
+            "submitted_at": ("Submitted at", 170),
+            "batch": ("Batch", 115),
+            "status": ("Status", 125),
+            "entry_date": ("Evidence date", 110),
+            "hours": ("Hours", 75),
+            "evidence_type": ("Evidence type", 190),
+            "name": ("Evidence name", 180),
+            "description": ("Description", 360),
+        }
+        for column, (heading, width) in headings.items():
+            self.history_tree.heading(
+                column,
+                text=heading,
+                command=lambda key=column: self._sort_history(key),
+            )
+            self.history_tree.column(
+                column, width=width, minwidth=55, stretch=True
+            )
+        self.history_tree.grid(row=4, column=0, columnspan=2, sticky="nsew")
+        vertical = ttk.Scrollbar(
+            container, orient="vertical", command=self.history_tree.yview
+        )
+        vertical.grid(row=4, column=2, sticky="ns")
+        horizontal = ttk.Scrollbar(
+            container, orient="horizontal", command=self.history_tree.xview
+        )
+        horizontal.grid(row=5, column=0, columnspan=2, sticky="ew")
+        self.history_tree.configure(
+            yscrollcommand=vertical.set, xscrollcommand=horizontal.set
+        )
+        self.history_tree.bind(
+            "<Double-1>",
+            lambda event: self._show_history_detail(
+                self.history_tree.identify_row(event.y)
+            ),
+        )
+        ttk.Label(
+            container,
+            text="Select a column heading to sort. Double-click a row for full details.",
+            style="Subtitle.TLabel",
+        ).grid(row=6, column=0, columnspan=3, sticky="w", pady=(10, 0))
+
+    def _configure_styles(self) -> None:
+        style = ttk.Style(self.root)
+        style.configure("Title.TLabel", font=("Segoe UI", 24, "bold"))
+        style.configure("Subtitle.TLabel", font=("Segoe UI", 10))
+        style.configure("TButton", font=("Segoe UI", 9), padding=(12, 8))
+        style.configure("TEntry", padding=(8, 6))
+        style.configure(
+            "Treeview", font=("Segoe UI", 9), rowheight=32, borderwidth=0
+        )
+        style.configure(
+            "Treeview.Heading",
+            font=("Segoe UI", 9, "bold"),
+            padding=(10, 9),
+        )
+
+    def _toggle_theme(self) -> None:
+        self.theme_name = "dark" if self.theme_name == "light" else "light"
+        sv_ttk.set_theme(self.theme_name)
+        self._configure_styles()
+        self.theme_button.configure(
+            text="Switch to light" if self.theme_name == "dark" else "Switch to dark"
+        )
+        self._apply_theme()
+        try:
+            write_theme_preference(THEME_PATH, self.theme_name)
+        except ValueError as exc:
+            messagebox.showerror(
+                "Theme preference not saved", str(exc), parent=self.root
+            )
+
+    def _apply_theme(self) -> None:
+        self._style_text_widget(self.activity)
+
+    def _style_text_widget(self, widget: Text) -> None:
+        dark = self.theme_name == "dark"
+        background = "#1c1c1c" if dark else "#fafafa"
+        foreground = "#f2f2f2" if dark else "#1c1c1c"
+        widget.configure(
+            background=background,
+            foreground=foreground,
+            insertbackground=foreground,
+            selectbackground="#0078d4",
+            selectforeground="#ffffff",
+            highlightthickness=1,
+            highlightbackground="#333333" if dark else "#e5e5e5",
+            highlightcolor="#0078d4",
+        )
 
     def _browse_csv(self) -> None:
         selected = filedialog.askopenfilename(
@@ -165,7 +418,7 @@ class OtjLoggerApp:
         )
         if selected:
             self.csv_path.set(selected)
-            self.refresh_entries()
+            self.refresh_all()
 
     def _browse_brave(self) -> None:
         selected = filedialog.askopenfilename(
@@ -220,7 +473,7 @@ class OtjLoggerApp:
                 "",
                 END,
                 values=(
-                    entry.entry_date.isoformat(),
+                    entry.entry_date.strftime("%d/%m/%Y"),
                     f"{entry.hours}h {entry.minutes}m",
                     entry.evidence_type,
                     entry.evidence_name,
@@ -231,6 +484,268 @@ class OtjLoggerApp:
         self.summary.configure(
             text=f"{len(entries)} entries loaded | {pending_count} pending"
         )
+
+    def refresh_all(self) -> None:
+        self.refresh_entries()
+        self.refresh_history()
+
+    def refresh_history(self) -> None:
+        try:
+            logged = otj_log.read_log(otj_log.LOG_PATH)
+            records = otj_log.read_submission_history(otj_log.HISTORY_PATH)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("History error", str(exc), parent=self.root)
+            return
+
+        current_entries: dict[tuple[str, int, str], otj_log.Entry] = {}
+        self.history_warning = ""
+        try:
+            current_entries = {
+                entry.key: entry
+                for entry in otj_log.read_entries(
+                    Path(self.csv_path.get()).expanduser()
+                )
+            }
+        except ValueError as exc:
+            self.history_warning = (
+                f" Older submission details may be incomplete: {exc}"
+            )
+
+        history_keys = {record.key for record in records}
+        for key, status in logged.items():
+            if key in history_keys:
+                continue
+            entry = current_entries.get(key)
+            records.append(
+                otj_log.SubmissionRecord(
+                    status=status,
+                    submitted_at=None,
+                    batch_id="",
+                    entry_date=date.fromisoformat(key[0]),
+                    duration_minutes=key[1],
+                    evidence_type=entry.evidence_type if entry else "Not in CSV",
+                    sub_type=entry.sub_type if entry else "Not in CSV",
+                    evidence_name=entry.evidence_name if entry else "Not in CSV",
+                    description=(
+                        entry.description if entry else "Details not in current CSV"
+                    ),
+                    description_hash=key[2],
+                )
+            )
+
+        self.history_records = records
+        batches = sorted({record.batch_id for record in records if record.batch_id})
+        values = (ALL_BATCHES, LEGACY_BATCH, *batches)
+        self.history_batch_box.configure(values=values)
+        if self.history_batch.get() not in values:
+            self.history_batch.set(ALL_BATCHES)
+
+        dates = sorted(
+            {
+                (
+                    record.submitted_at.astimezone().date()
+                    if record.submitted_at is not None
+                    else record.entry_date
+                )
+                for record in records
+            }
+        )
+        date_values = (ALL_DATES,) + tuple(
+            available_date.strftime("%d/%m/%Y") for available_date in dates
+        )
+        for date_box, date_filter in (
+            (self.history_from_box, self.history_from),
+            (self.history_to_box, self.history_to),
+        ):
+            date_box.configure(values=date_values)
+            if date_filter.get() not in date_values:
+                date_filter.set(ALL_DATES)
+        self._populate_history()
+
+    @staticmethod
+    def _parse_history_date(value: str) -> date | None:
+        if not value or value == ALL_DATES:
+            return None
+        return datetime.strptime(value, "%d/%m/%Y").date()
+
+    def _on_history_batch_selected(self, event) -> None:
+        if event.widget is self.history_batch_box:
+            self._populate_history()
+
+    def _populate_history(self) -> None:
+        start_text = self.history_from.get().strip()
+        end_text = self.history_to.get().strip()
+        try:
+            start_date = self._parse_history_date(start_text)
+            end_date = self._parse_history_date(end_text)
+        except ValueError:
+            messagebox.showerror(
+                "Invalid date",
+                "Choose a submission date in DD/MM/YYYY format.",
+                parent=self.root,
+            )
+            return
+        if start_date and end_date and start_date > end_date:
+            messagebox.showerror(
+                "Invalid date range",
+                "The start date must be on or before the end date.",
+                parent=self.root,
+            )
+            return
+
+        batch_filter = self.history_batch.get()
+        records: list[otj_log.SubmissionRecord] = []
+        for record in self.history_records:
+            if batch_filter == LEGACY_BATCH and record.batch_id:
+                continue
+            if batch_filter not in (ALL_BATCHES, LEGACY_BATCH):
+                if record.batch_id != batch_filter:
+                    continue
+            if start_date or end_date:
+                filter_date = (
+                    record.submitted_at.astimezone().date()
+                    if record.submitted_at is not None
+                    else record.entry_date
+                )
+                if start_date and filter_date < start_date:
+                    continue
+                if end_date and filter_date > end_date:
+                    continue
+            records.append(record)
+
+        sort_column = self.history_sort_column
+        if sort_column == "submitted_at":
+            known = [record for record in records if record.submitted_at is not None]
+            legacy = [record for record in records if record.submitted_at is None]
+            known.sort(
+                key=lambda record: (
+                    record.submitted_at.timestamp()
+                    if record.submitted_at is not None
+                    else 0.0
+                ),
+                reverse=self.history_sort_reverse,
+            )
+            legacy.sort(
+                key=lambda record: record.entry_date,
+                reverse=self.history_sort_reverse,
+            )
+            records = known + legacy
+        else:
+            records.sort(
+                key=lambda record: self._history_sort_value(record, sort_column),
+                reverse=self.history_sort_reverse,
+            )
+
+        for item in self.history_tree.get_children():
+            self.history_tree.delete(item)
+        self.visible_history = records
+        for index, record in enumerate(records):
+            submitted_at = (
+                record.submitted_at.astimezone().strftime("%d/%m/%Y %H:%M:%S")
+                if record.submitted_at
+                else "Unknown (legacy)"
+            )
+            self.history_tree.insert(
+                "",
+                END,
+                iid=str(index),
+                values=(
+                    submitted_at,
+                    record.batch_id or LEGACY_BATCH,
+                    self._history_status(record),
+                    record.entry_date.strftime("%d/%m/%Y"),
+                    f"{record.duration_minutes // 60}h "
+                    f"{record.duration_minutes % 60}m",
+                    record.evidence_type,
+                    record.evidence_name,
+                    record.description,
+                ),
+            )
+
+        unknown_count = sum(record.submitted_at is None for record in records)
+        self.history_summary.configure(
+            text=(
+                f"Showing {len(records)} of {len(self.history_records)} records"
+                f" | {unknown_count} with unknown submission time/batch"
+                f"{self.history_warning}"
+            )
+        )
+
+    def _history_sort_value(
+        self, record: otj_log.SubmissionRecord, column: str
+    ) -> str | int | date:
+        values = {
+            "batch": record.batch_id or LEGACY_BATCH,
+            "status": self._history_status(record),
+            "entry_date": record.entry_date,
+            "hours": record.duration_minutes,
+            "evidence_type": record.evidence_type,
+            "name": record.evidence_name,
+            "description": record.description,
+        }
+        return values[column]
+
+    def _history_status(self, record: otj_log.SubmissionRecord) -> str:
+        if record.status == "confirmed":
+            return "Confirmed" if record.submitted_at else "Confirmed (legacy)"
+        if record.status in {"attempting", "uncertain"}:
+            return "Review required"
+        return record.status.capitalize()
+
+    def _sort_history(self, column: str) -> None:
+        if self.history_sort_column == column:
+            self.history_sort_reverse = not self.history_sort_reverse
+        else:
+            self.history_sort_column = column
+            self.history_sort_reverse = False
+        self._populate_history()
+
+    def _clear_history_filters(self) -> None:
+        self.history_from.set(ALL_DATES)
+        self.history_to.set(ALL_DATES)
+        self.history_batch.set(ALL_BATCHES)
+        self._populate_history()
+
+    def _show_history_detail(self, row: str) -> None:
+        if not row:
+            return
+        self.history_tree.selection_set(row)
+        record = self.visible_history[int(row)]
+
+        dialog = Toplevel(self.root)
+        dialog.title("Submission details")
+        dialog.transient(self.root)
+        dialog.geometry("720x560")
+        details = (
+            ("Status", self._history_status(record)),
+            (
+                "Submitted at",
+                record.submitted_at.astimezone().strftime("%d/%m/%Y %H:%M:%S")
+                if record.submitted_at
+                else "Unknown (legacy entry)",
+            ),
+            ("Batch", record.batch_id or LEGACY_BATCH),
+            ("Evidence date", record.entry_date.strftime("%d/%m/%Y")),
+            (
+                "Duration",
+                f"{record.duration_minutes // 60}h "
+                f"{record.duration_minutes % 60}m",
+            ),
+            ("Evidence type", record.evidence_type),
+            ("Sub-type", record.sub_type),
+            ("Evidence name", record.evidence_name),
+        )
+        for label, value in details:
+            ttk.Label(
+                dialog, text=f"{label}: {value}", wraplength=680
+            ).pack(anchor="w", padx=16, pady=(8, 0))
+        description = scrolledtext.ScrolledText(
+            dialog, height=10, wrap="word", relief="flat", borderwidth=0
+        )
+        self._style_text_widget(description)
+        description.insert("1.0", record.description)
+        description.configure(state="disabled")
+        description.pack(fill="both", expand=True, padx=16, pady=14)
 
     def start_brave(self) -> None:
         executable = Path(self.brave_path.get()).expanduser()
@@ -379,10 +894,13 @@ class OtjLoggerApp:
             wraplength=680,
         ).pack(fill="x", padx=12, pady=10)
         listing = scrolledtext.ScrolledText(dialog, height=12, wrap="word")
+        self._style_text_widget(listing)
+        listing.configure(relief="flat", borderwidth=0, padx=10, pady=8)
         for entry in entries:
             listing.insert(
                 END,
-                f"CSV row {entry.row_number}: {entry.entry_date.isoformat()}, "
+                f"CSV row {entry.row_number}: "
+                f"{entry.entry_date.strftime('%d/%m/%Y')}, "
                 f"{entry.hours}h {entry.minutes}m, {entry.evidence_type}, "
                 f"{entry.evidence_name or '(blank)'}\n{entry.description}\n\n",
             )
@@ -444,8 +962,10 @@ class OtjLoggerApp:
         if code == 0:
             self._append_activity("Run completed.")
             self.refresh_entries()
+            self.refresh_history()
         else:
             self._append_activity("Run failed.")
+            self.refresh_history()
 
     def _set_running_state(self, running: bool) -> None:
         state = "disabled" if running else "normal"
