@@ -7,6 +7,7 @@ otj_error.log
 __pycache__/
 /.venv/
 /browser_profile/
+/edge_browser_profile/
 /otj_entries.csv
 /submitted.log
 /submission_history.csv

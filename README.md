@@ -1,36 +1,152 @@
 # Auto OTJ Logger
 
-## Start the desktop app
+Auto OTJ Logger is a Windows desktop app for preparing and submitting off-the-job
+(OTJ) learning evidence to the First Intuition learning portal. It reads entries
+from a CSV, lets you review them, and fills the portal form in a dedicated
+Microsoft Edge or Brave window.
 
-Run `run.bat`. On first launch it creates a local virtual environment and
-installs Playwright and the Sun Valley ttk theme, then opens the GUI. The
-interface follows the Windows 11 visual style and remembers the light/dark
-theme choice locally in `gui_theme.txt` between launches. This preference file
-is ignored by Git.
+The app does not log in for you, handle CAPTCHA, or save your account password.
+You sign in and open the correct portal form yourself. A dry run fills one entry
+without saving it; submissions require you to review the pending entries and
+type `YES` to confirm.
 
-1. Check the entries CSV, or choose another CSV with **Browse...**. The CSV
-   must contain `date`, `hours`, `evidence_type`, `sub_type`, and `description`;
-   `evidence_name` is optional. CSV dates can use `DD/MM/YYYY` or `YYYY-MM-DD`.
-2. Select **Start dedicated Brave window**, sign in, complete any CAPTCHA
-   yourself, and open the OTJ evidence form.
-3. Use **Dry run: fill one row** to fill the first pending row without saving.
-   Review it in Brave.
-4. Use **Submit pending rows...** to submit entries. Review the list and type
-   `YES` in the confirmation dialog to continue. You can limit the number of
-   pending rows first.
-5. Open **Submission history** to filter completed submissions by submission
-   date or batch, sort by a column, and double-click a row to inspect its details.
-   Date filters and dates displayed in the GUI use UK `DD/MM/YYYY` format. Older
-   entries use their evidence date because their submission date was not logged.
+## Features
 
-The app uses a separate `browser_profile` and connects only to the local Brave
-debugging port. It does not handle login or CAPTCHA. Rows recorded as
-attempting/uncertain are skipped until verified manually; confirmed submissions
-are tracked in `submitted.log`. New confirmed submissions also include their
-timestamp, batch ID, and entry details in the local `submission_history.csv`.
-Older `submitted.log` rows appear as legacy entries because their submission
-times and batches were not recorded. Errors are written to `otj_error.log`.
+- Windows 11-inspired Tkinter interface with light/dark themes.
+- CSV validation and a preview of entries and their submission status.
+- Dedicated Microsoft Edge and Brave browser profiles, with Edge selected by
+  default when it is installed.
+- A one-entry dry run, plus explicit confirmation before submitting pending
+  entries.
+- Local duplicate/submission tracking and a searchable submission-history tab.
+- History filters for submission date and batch, sortable columns, and entry
+  details. Dates in the GUI use UK `DD/MM/YYYY` format.
 
-The original command-line interface remains available by running
-`python otj_log.py --attach` from the project environment after starting a
-dedicated Brave window with remote debugging enabled and opening the OTJ form.
+## Requirements
+
+- Windows 10 or 11.
+- Python 3 available through the Windows `py` launcher (`py -3`).
+- Microsoft Edge or Brave installed. The app can locate common install paths;
+  use **Browse...** to choose another executable if needed.
+
+## Getting started
+
+1. Copy `otj_entries.example.csv` to `otj_entries.csv` and add your entries, or
+   prepare a CSV elsewhere and select it in the app. The example file is a
+   template; `otj_entries.csv` is local data and is ignored by Git.
+2. Run `run.bat`. On first launch it creates `.venv`, installs Playwright and
+   the Sun Valley ttk theme, then starts the GUI.
+3. Check the selected CSV and browser. Choose **Start dedicated browser
+   window**, sign in to the portal, complete any CAPTCHA yourself, and navigate
+   to the **New Learning Log** evidence form.
+4. Choose **Dry run: fill one row** first. Review the filled form in the browser;
+   this does not save the entry.
+5. When ready, choose **Submit pending rows...**. Review the confirmation list
+   and type `YES` to submit. Set **Max pending rows** first if you want to limit
+   the batch.
+6. Open **Submission history** to filter, sort, and inspect completed entries.
+
+The app launches a separate browser profile for each browser:
+
+| Browser | Profile folder | Local debugging port |
+| --- | --- | ---: |
+| Microsoft Edge | `edge_browser_profile` | 9223 |
+| Brave | `browser_profile` | 9222 |
+
+Use the same browser selection for starting the window and for filling or
+submitting entries. If a browser is already listening on its debugging port,
+the app checks its browser identity and asks before reusing the connection.
+
+## CSV format
+
+The CSV must be UTF-8 and contain these columns:
+
+| Column | Required | Description |
+| --- | --- | --- |
+| `date` | Yes | Evidence date in `DD/MM/YYYY` or `YYYY-MM-DD` format. |
+| `hours` | Yes | Duration in decimal hours, convertible to whole minutes; maximum `15:59`. |
+| `evidence_type` | Yes | Must exactly match one of the portal options below. |
+| `sub_type` | Yes | Must exactly match one of the portal options below. |
+| `evidence_name` | No | Optional name or title for the evidence. |
+| `description` | Yes | Description of the learning activity; cannot be blank. |
+
+Example:
+
+```csv
+date,hours,evidence_type,sub_type,evidence_name,description
+28/11/2026,1.5,Online learning,N/A,Accessibility course,Completed a module and recorded key learning points.
+```
+
+Accepted `evidence_type` values:
+
+- Attending courses and associated learning
+- Online learning
+- Practical training
+- Writing assignments
+- Shadowing
+- Mentoring
+- Industry visits
+- Competitions
+- Learning support
+
+Accepted `sub_type` values:
+
+- I have not completed this task before
+- I took more ownership of the task than I have before
+- I was leading/supervising this task for the first time
+- N/A
+
+## Submission tracking and local files
+
+`submitted.log` is used to avoid processing entries already recorded as
+attempting, uncertain, or confirmed. Entries are matched using their evidence
+date, duration, and description hash. If a run fails after a save may have
+occurred, the app marks the entry uncertain and skips it on later runs; verify
+the entry in the portal before changing the local log.
+
+Confirmed submissions are also written to `submission_history.csv`, including
+the submission timestamp, batch ID, and entry details. This enables the history
+filters and detail view. Older records from before history tracking are shown
+as legacy; their submission time and batch cannot be recovered, so their
+evidence date is used as the date-filter fallback.
+
+These files are local and ignored by Git:
+
+- `otj_entries.csv` — your input data.
+- `submitted.log` and `submission_history.csv` — local submission records.
+- `browser_profile/` and `edge_browser_profile/` — separate browser sessions.
+- `gui_theme.txt` — saved light/dark theme preference.
+- `otj_error.log` and `otj_failure.png` — diagnostic details created after a
+  failure. The submission history contains full descriptions, so keep it
+  private and do not share it unless you intend to.
+
+## Command-line usage
+
+The GUI is the recommended way to start the dedicated browser. From the project
+environment, you can also run the original command-line interface:
+
+```powershell
+.\.venv\Scripts\python.exe otj_log.py --attach --browser edge
+```
+
+Use `--browser brave` to attach to Brave. The CLI defaults to Brave if
+`--browser` is omitted. Add `--submit` to show the pending entries and require
+the interactive `YES` confirmation before saving; without it, the CLI runs a
+dry run and fills only the first pending entry. `--limit N` limits the number
+of pending entries processed.
+
+## Troubleshooting
+
+- **Browser not found:** choose the browser's executable with **Browse...**.
+- **Could not connect:** start the dedicated browser from the GUI, finish
+  signing in, open the correct OTJ form, and make sure the same browser is
+  selected in the app.
+- **The form editor does not load:** allow JavaScript for
+  `learn.filearn.co.uk` in that browser. If needed, allow cookies/site data for
+  this site only; do not disable browser protections globally.
+- **An entry is uncertain:** check the portal manually before retrying or
+  editing `submitted.log`; uncertainty means the app could not confirm whether
+  the portal saved it.
+
+Errors are also written to `otj_error.log`; a screenshot may be saved as
+`otj_failure.png` when a browser operation fails.
