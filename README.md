@@ -2,12 +2,12 @@
 
 Auto OTJ Logger is a Windows desktop app for preparing and submitting off-the-job
 (OTJ) learning evidence to the First Intuition learning portal. It reads entries
-from a CSV, lets you review them, and fills the portal form in a dedicated
+from a CSV and fills the portal form in a dedicated
 Microsoft Edge or Brave window.
 
-The app does not log in for you, handle CAPTCHA, or save your account password.
+The app does not log in for you or save your account password.
 You sign in and open the correct portal form yourself. A dry run fills one entry
-without saving it; submissions require you to review the pending entries and
+without saving it and submissions require you to review the pending entries and
 type `YES` to confirm.
 
 ## Features
@@ -18,9 +18,9 @@ type `YES` to confirm.
   default when it is installed.
 - A one-entry dry run, plus explicit confirmation before submitting pending
   entries.
-- Local duplicate/submission tracking and a searchable submission-history tab.
-- History filters for submission date and batch, sortable columns, and entry
-  details. Dates in the GUI use UK `DD/MM/YYYY` format.
+- Local duplicate/submission tracking and a searchable submission history tab.
+- History filters for submission date and batch and entry
+  details.
 
 ## Requirements
 
