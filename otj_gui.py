@@ -84,6 +84,7 @@ class OtjLoggerApp:
         self.root.title("Auto OTJ Logger")
         self.root.geometry("1180x800")
         self.root.minsize(900, 640)
+        self.root.state("zoomed")
         try:
             self.theme_name = read_theme_preference(THEME_PATH)
         except ValueError as exc:
@@ -93,7 +94,7 @@ class OtjLoggerApp:
         self._configure_styles()
         self.events: queue.Queue[Callable[[], None]] = queue.Queue()
         self.running = False
-        self.csv_path = StringVar(value=str(otj_log.CSV_PATH))
+        self.csv_path = StringVar(value=str(otj_log.EXAMPLE_XLSX_PATH))
         default_browser = "edge" if EDGE_DEFAULT.is_file() else "brave"
         self.browser_choice = StringVar(
             value=otj_log.BROWSER_NAMES[default_browser]
@@ -158,7 +159,7 @@ class OtjLoggerApp:
         settings.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(0, 12))
         settings.columnconfigure(1, weight=1)
 
-        ttk.Label(settings, text="Entries CSV").grid(
+        ttk.Label(settings, text="Entries file").grid(
             row=0, column=0, sticky="w", padx=(0, 10), pady=5
         )
         ttk.Entry(settings, textvariable=self.csv_path).grid(
@@ -221,7 +222,7 @@ class OtjLoggerApp:
             side="left", padx=(8, 12)
         )
         self.refresh_button = ttk.Button(
-            actions, text="Refresh CSV", command=self.refresh_all
+            actions, text="Refresh entries", command=self.refresh_all
         )
         self.refresh_button.pack(side="left", padx=(0, 8))
         self.dry_run_button = ttk.Button(
@@ -467,8 +468,13 @@ class OtjLoggerApp:
 
     def _browse_csv(self) -> None:
         selected = filedialog.askopenfilename(
-            title="Choose OTJ entries CSV",
-            filetypes=(("CSV files", "*.csv"), ("All files", "*.*")),
+            title="Choose OTJ entries file",
+            filetypes=(
+                ("Entry files", "*.csv *.xlsx"),
+                ("CSV files", "*.csv"),
+                ("Excel files", "*.xlsx"),
+                ("All files", "*.*"),
+            ),
             initialdir=str(Path(self.csv_path.get()).parent),
         )
         if selected:
@@ -522,7 +528,7 @@ class OtjLoggerApp:
             logged = otj_log.read_log(otj_log.LOG_PATH)
         except (OSError, ValueError) as exc:
             self.summary.configure(text="Could not load entries")
-            messagebox.showerror("CSV error", str(exc), parent=self.root)
+            messagebox.showerror("Entry file error", str(exc), parent=self.root)
             return
 
         for item in self.entries.get_children():

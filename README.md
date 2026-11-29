@@ -2,7 +2,7 @@
 
 Auto OTJ Logger is a Windows desktop app for preparing and submitting off-the-job
 (OTJ) learning evidence to the First Intuition learning portal. It reads entries
-from a CSV and fills the portal form in a dedicated
+from CSV or XLSX files and fills the portal form in a dedicated
 Microsoft Edge or Brave window.
 
 The app does not log in for you or save your account password.
@@ -13,7 +13,7 @@ type `YES` to confirm.
 ## Features
 
 - Windows 11-inspired Tkinter interface with light/dark themes.
-- CSV validation and a preview of entries and their submission status.
+- CSV/XLSX validation and a preview of entries and their submission status.
 - Dedicated Microsoft Edge and Brave browser profiles, with Edge selected by
   default when it is installed.
 - A one-entry dry run, plus explicit confirmation before submitting pending
@@ -31,12 +31,13 @@ type `YES` to confirm.
 
 ## Getting started
 
-1. Copy `otj_entries.example.csv` to `otj_entries.csv` and add your entries, or
-   prepare a CSV elsewhere and select it in the app. The example file is a
-   template; `otj_entries.csv` is local data and is ignored by Git.
+1. The app opens `otj_entries_example.xlsx` by default. Add entries to its
+   `Entries` worksheet, or choose another CSV/XLSX file with **Browse...**.
+   The example workbook is a blank template; an empty template loads with zero
+   entries until you add rows.
 2. Run `run.bat`. On first launch it creates `.venv`, installs Playwright and
    the Sun Valley ttk theme, then starts the GUI.
-3. Check the selected CSV and browser. Choose **Start dedicated browser
+3. Check the selected entries file and browser. Choose **Start dedicated browser
    window**, sign in to the portal, complete any CAPTCHA yourself, and navigate
    to the **New Learning Log** evidence form.
 4. Choose **Dry run: fill one row** first. Review the filled form in the browser;
@@ -59,7 +60,7 @@ the app checks its browser identity and asks before reusing the connection.
 
 ## CSV format
 
-The CSV must be UTF-8 and contain these columns:
+CSV and XLSX input files must contain these columns:
 
 | Column | Required | Description |
 | --- | --- | --- |
@@ -76,6 +77,11 @@ Example:
 date,hours,evidence_type,sub_type,evidence_name,description
 28/11/2026,1.5,Online learning,N/A,Accessibility course,Completed a module and recorded key learning points.
 ```
+
+For XLSX files, use a worksheet named `Entries` or another worksheet containing
+the required header row. The header can be in the first 20 rows; completely
+blank rows are ignored. Excel dates, numeric hours, and text values are
+accepted.
 
 Accepted `evidence_type` values:
 
