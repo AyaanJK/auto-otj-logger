@@ -36,6 +36,7 @@ SUPPORTED_BROWSERS = ("brave", "edge")
 BROWSER_NAMES = {"brave": "Brave", "edge": "Microsoft Edge"}
 BROWSER_CDP_PORTS = {"brave": 9222, "edge": 9223}
 CSV_PATH = Path(__file__).resolve().parent / "otj_entries.csv"
+EXAMPLE_XLSX_PATH = Path(__file__).resolve().parent / "otj_entries_example.xlsx"
 LOG_PATH = Path(__file__).resolve().parent / "submitted.log"
 HISTORY_PATH = Path(__file__).resolve().parent / "submission_history.csv"
 FAILURE_SCREENSHOT = Path(__file__).resolve().parent / "otj_failure.png"
@@ -187,68 +188,172 @@ def parse_duration(value: str, row_number: int) -> int:
     return total_minutes
 
 
-def read_entries(path: Path) -> list[Entry]:
+def _read_entries_from_rows(
+    path: Path,
+    headers: list[str],
+    rows: Iterable[tuple[int, dict[str | None, object]]],
+) -> list[Entry]:
+    if len(headers) != len(set(headers)):
+        raise ValueError(f"{path.suffix.lower()} has duplicate column names")
+    missing = set(REQUIRED_COLUMNS) - set(headers)
+    extra = set(headers) - ALLOWED_COLUMNS
+    if missing:
+        raise ValueError(
+            f"{path.suffix.lower()} is missing columns: {', '.join(sorted(missing))}"
+        )
+    if extra:
+        raise ValueError(
+            f"{path.suffix.lower()} has unexpected columns: {', '.join(sorted(extra))}"
+        )
+
+    entries: list[Entry] = []
+    errors: list[str] = []
+    for row_number, raw in rows:
+        if None in raw:
+            errors.append(f"row {row_number}: too many fields")
+            continue
+        row: dict[str, str] = {}
+        for key, value in raw.items():
+            if key is None:
+                continue
+            if isinstance(value, (date, datetime)):
+                if isinstance(value, datetime):
+                    value = value.date()
+                row[key] = value.isoformat()
+            elif value is None:
+                row[key] = ""
+            else:
+                row[key] = str(value).strip()
+
+        try:
+            entry_date = parse_date(row["date"], row_number)
+            duration_minutes = parse_duration(row["hours"], row_number)
+            evidence_type = row["evidence_type"]
+            sub_type = row["sub_type"]
+            description = row["description"]
+            if evidence_type not in EVIDENCE_TYPES:
+                raise ValueError(
+                    f"row {row_number}: evidence_type must exactly match one "
+                    "of the listed options"
+                )
+            if sub_type not in SUB_TYPES:
+                raise ValueError(
+                    f"row {row_number}: sub_type must exactly match one "
+                    "of the listed options"
+                )
+            if not description:
+                raise ValueError(f"row {row_number}: description is required")
+            digest = hashlib.sha256(description.encode("utf-8")).hexdigest()
+            entries.append(
+                Entry(
+                    row_number=row_number,
+                    entry_date=entry_date,
+                    duration_minutes=duration_minutes,
+                    evidence_type=evidence_type,
+                    sub_type=sub_type,
+                    evidence_name=row.get("evidence_name", ""),
+                    description=description,
+                    description_hash=digest,
+                )
+            )
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    if errors:
+        raise ValueError("Entry validation failed:\n  " + "\n  ".join(errors))
+    return entries
+
+
+def _read_csv_entries(path: Path) -> list[Entry]:
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as csv_file:
             reader = csv.DictReader(csv_file)
             headers = reader.fieldnames or []
-            if len(headers) != len(set(headers)):
-                raise ValueError("CSV has duplicate column names")
-            missing = set(REQUIRED_COLUMNS) - set(headers)
-            extra = set(headers) - ALLOWED_COLUMNS
-            if missing:
-                raise ValueError(f"CSV is missing columns: {', '.join(sorted(missing))}")
-            if extra:
-                raise ValueError(f"CSV has unexpected columns: {', '.join(sorted(extra))}")
-
-            entries: list[Entry] = []
-            errors: list[str] = []
-            for row_number, raw in enumerate(reader, start=2):
-                if None in raw:
-                    errors.append(f"row {row_number}: too many CSV fields")
-                    continue
-                row = {key: (value or "").strip() for key, value in raw.items()}
-                try:
-                    entry_date = parse_date(row["date"], row_number)
-                    duration_minutes = parse_duration(row["hours"], row_number)
-                    evidence_type = row["evidence_type"]
-                    sub_type = row["sub_type"]
-                    description = row["description"]
-                    if evidence_type not in EVIDENCE_TYPES:
-                        raise ValueError(
-                            f"row {row_number}: evidence_type must exactly match one "
-                            "of the listed options"
-                        )
-                    if sub_type not in SUB_TYPES:
-                        raise ValueError(
-                            f"row {row_number}: sub_type must exactly match one "
-                            "of the listed options"
-                        )
-                    if not description:
-                        raise ValueError(f"row {row_number}: description is required")
-                    digest = hashlib.sha256(description.encode("utf-8")).hexdigest()
-                    entries.append(
-                        Entry(
-                            row_number=row_number,
-                            entry_date=entry_date,
-                            duration_minutes=duration_minutes,
-                            evidence_type=evidence_type,
-                            sub_type=sub_type,
-                            evidence_name=row.get("evidence_name", ""),
-                            description=description,
-                            description_hash=digest,
-                        )
-                    )
-                except ValueError as exc:
-                    errors.append(str(exc))
-
-            if errors:
-                raise ValueError("CSV validation failed:\n  " + "\n  ".join(errors))
-            if not entries:
-                raise ValueError("CSV contains no entry rows")
-            return entries
+            rows = (
+                (row_number, raw)
+                for row_number, raw in enumerate(reader, start=2)
+            )
+            return _read_entries_from_rows(path, headers, rows)
     except OSError as exc:
         raise ValueError(f"could not read CSV {path}: {exc}") from exc
+
+
+def _read_xlsx_entries(path: Path) -> list[Entry]:
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        raise ValueError(
+            "XLSX support requires the openpyxl package"
+        ) from exc
+
+    try:
+        workbook = load_workbook(path, read_only=True, data_only=True)
+        try:
+            header_row: tuple[object, ...] | None = None
+            header_row_number = 0
+            worksheet = None
+            for candidate in workbook.worksheets:
+                for row_number, values in enumerate(
+                    candidate.iter_rows(
+                        min_row=1,
+                        max_row=min(candidate.max_row, 20),
+                        values_only=True,
+                    ),
+                    start=1,
+                ):
+                    normalized_headers = [
+                        str(value).strip() for value in values if value is not None
+                    ]
+                    if set(REQUIRED_COLUMNS).issubset(set(normalized_headers)):
+                        header_row = values
+                        header_row_number = row_number
+                        worksheet = candidate
+                        break
+                if worksheet is not None:
+                    break
+
+            if worksheet is None or header_row is None:
+                raise ValueError(
+                    "XLSX is missing an Entries table with the required columns"
+                )
+
+            headers = [
+                str(value).strip() for value in header_row
+                if value is not None
+            ]
+            def rows() -> Iterable[tuple[int, dict[str | None, object]]]:
+                for row_number, values in enumerate(
+                    worksheet.iter_rows(
+                        min_row=header_row_number + 1,
+                        values_only=True,
+                    ),
+                    start=header_row_number + 1,
+                ):
+                    if not any(value is not None for value in values):
+                        continue
+                    raw = dict(zip(headers, values))
+                    if len(values) > len(headers):
+                        raw[None] = values[len(headers):]
+                    yield row_number, raw
+
+            return _read_entries_from_rows(path, headers, rows())
+        finally:
+            workbook.close()
+    except OSError as exc:
+        raise ValueError(f"could not read XLSX {path}: {exc}") from exc
+    except Exception as exc:
+        if isinstance(exc, ValueError):
+            raise
+        raise ValueError(f"could not read XLSX {path}: {exc}") from exc
+
+
+def read_entries(path: Path) -> list[Entry]:
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        return _read_csv_entries(path)
+    if suffix in {".xlsx", ".xlsm"}:
+        return _read_xlsx_entries(path)
+    raise ValueError(f"unsupported entry file type: {path.suffix or '(none)'}")
 
 
 def read_log(path: Path) -> dict[tuple[str, int, str], str]:
