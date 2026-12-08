@@ -12,7 +12,8 @@ type `YES` to confirm.
 
 ## Features
 
-- Windows 11-inspired Tkinter interface with light/dark themes.
+- Windows 11-inspired interface with light/dark themes and a native Mica
+  backdrop on supported Windows 11 builds.
 - CSV/XLSX validation and a preview of entries and their submission status.
 - Dedicated Microsoft Edge and Brave browser profiles, with Edge selected by
   default when it is installed.
@@ -25,27 +26,44 @@ type `YES` to confirm.
 ## Requirements
 
 - Windows 10 or 11.
-- Python 3 available through the Windows `py` launcher (`py -3`).
 - Microsoft Edge or Brave installed. The app can locate common install paths;
   use **Browse...** to choose another executable if needed.
 
-## Getting started
+## Download and run on Windows
 
-1. The app opens `otj_entries_example.xlsx` by default. Add entries to its
-   `Entries` worksheet, or choose another CSV/XLSX file with **Browse...**.
-   The example workbook is a blank template; an empty template loads with zero
-   entries until you add rows.
-2. Run `run.bat`. On first launch it creates `.venv`, installs Playwright and
-   the Sun Valley ttk theme, then starts the GUI.
-3. Check the selected entries file and browser. Choose **Start dedicated browser
+1. Open the repository's
+   [**Releases** page](https://github.com/AyaanJK/auto-otj-logger/releases) and
+   download `AutoOTJLogger.exe` from the latest release.
+2. Run the downloaded executable. Python is not required. The app creates its
+   local files under `%LOCALAPPDATA%\Auto OTJ Logger` and copies in the example
+   workbook on first launch.
+3. Add entries to the `Entries` worksheet in that workbook, or choose another
+   CSV/XLSX file with **Browse...**. The example workbook is a blank template.
+4. Check the selected entries file and browser. Choose **Start dedicated browser
    window**, sign in to the portal, complete any CAPTCHA yourself, and navigate
    to the **New Learning Log** evidence form.
-4. Choose **Dry run: fill one row** first. Review the filled form in the browser;
+5. Choose **Dry run: fill one row** first. Review the filled form in the browser;
    this does not save the entry.
-5. When ready, choose **Submit pending rows...**. Review the confirmation list
+6. When ready, choose **Submit pending rows...**. Review the confirmation list
    and type `YES` to submit. Set **Max pending rows** first if you want to limit
    the batch.
-6. Open **Submission history** to filter, sort, and inspect completed entries.
+7. Open **Submission history** to filter, sort, and inspect completed entries.
+
+The executable is not code-signed, so Windows SmartScreen may show a warning
+the first time it is run. Download executables only from releases published by
+this repository.
+
+## Run from source
+
+For development, install Python 3 and run `run.bat`. It creates `.venv`,
+installs the dependencies from `requirements.txt`, then starts the GUI.
+
+## Publishing a Windows release
+
+Push a version tag such as `v1.0.0` to run the Windows build and tests; the
+workflow attaches `AutoOTJLogger.exe` to the GitHub release automatically.
+Manually running the workflow creates an Actions artifact without publishing a
+release.
 
 The app launches a separate browser profile for each browser:
 
@@ -116,7 +134,9 @@ filters and detail view. Older records from before history tracking are shown
 as legacy; their submission time and batch cannot be recovered, so their
 evidence date is used as the date-filter fallback.
 
-These files are local and ignored by Git:
+When using the downloaded executable, these files are stored under
+`%LOCALAPPDATA%\Auto OTJ Logger`. When running from source, they remain beside
+the source files. These files are local and ignored by Git:
 
 - `otj_entries.csv` — your input data.
 - `submitted.log` and `submission_history.csv` — local submission records.
@@ -128,8 +148,8 @@ These files are local and ignored by Git:
 
 ## Command-line usage
 
-The GUI is the recommended way to start the dedicated browser. From the project
-environment, you can also run the original command-line interface:
+The GUI is the recommended way to start the dedicated browser. From the source
+project environment, you can also run the original command-line interface:
 
 ```powershell
 .\.venv\Scripts\python.exe otj_log.py --attach --browser edge

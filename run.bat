@@ -13,7 +13,7 @@ if not exist "%PYTHON%" (
 "%PYTHON%" -c "import playwright, sv_ttk, openpyxl" >nul 2>&1
 if errorlevel 1 (
     echo Installing GUI and browser dependencies...
-    "%PYTHON%" -m pip install playwright sv-ttk openpyxl
+    "%PYTHON%" -m pip install -r "%~dp0requirements.txt"
     if errorlevel 1 goto setup_failed
 )
 

@@ -6,6 +6,9 @@ otj_failure.png
 otj_error.log
 __pycache__/
 /.venv/
+/build/
+/dist/
+/AutoOTJLogger.spec
 /browser_profile/
 /edge_browser_profile/
 /otj_entries.csv
