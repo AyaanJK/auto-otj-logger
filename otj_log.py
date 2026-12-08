@@ -8,6 +8,7 @@ import hashlib
 import html
 import os
 import re
+import shutil
 import sys
 import time
 import traceback
@@ -35,12 +36,21 @@ CDP_URL = "http://127.0.0.1:9222"
 SUPPORTED_BROWSERS = ("brave", "edge")
 BROWSER_NAMES = {"brave": "Brave", "edge": "Microsoft Edge"}
 BROWSER_CDP_PORTS = {"brave": 9222, "edge": 9223}
-CSV_PATH = Path(__file__).resolve().parent / "otj_entries.csv"
-EXAMPLE_XLSX_PATH = Path(__file__).resolve().parent / "otj_entries_example.xlsx"
-LOG_PATH = Path(__file__).resolve().parent / "submitted.log"
-HISTORY_PATH = Path(__file__).resolve().parent / "submission_history.csv"
-FAILURE_SCREENSHOT = Path(__file__).resolve().parent / "otj_failure.png"
-ERROR_LOG_PATH = Path(__file__).resolve().parent / "otj_error.log"
+RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+LOCAL_APP_DATA = Path(
+    os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+)
+APP_DATA_DIR = (
+    LOCAL_APP_DATA / "Auto OTJ Logger"
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent
+)
+CSV_PATH = APP_DATA_DIR / "otj_entries.csv"
+EXAMPLE_XLSX_PATH = APP_DATA_DIR / "otj_entries_example.xlsx"
+LOG_PATH = APP_DATA_DIR / "submitted.log"
+HISTORY_PATH = APP_DATA_DIR / "submission_history.csv"
+FAILURE_SCREENSHOT = APP_DATA_DIR / "otj_failure.png"
+ERROR_LOG_PATH = APP_DATA_DIR / "otj_error.log"
 
 EVIDENCE_TYPES = (
     "Attending courses and associated learning",
@@ -67,6 +77,15 @@ EDITOR_HELP = (
     "in that site's settings and reload. If the editor still cannot initialize, "
     "allow cookies/site data for this site only; do not disable Shields globally."
 )
+
+
+def prepare_app_data(
+    data_dir: Path = APP_DATA_DIR, resource_dir: Path = RESOURCE_DIR
+) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    example_workbook = data_dir / "otj_entries_example.xlsx"
+    if not example_workbook.exists():
+        shutil.copy2(resource_dir / "otj_entries_example.xlsx", example_workbook)
 
 
 def browser_cdp_url(browser: str) -> str:

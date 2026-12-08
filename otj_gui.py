@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import queue
 import subprocess
+import sys
 import threading
 import traceback
 import urllib.request
@@ -51,10 +53,26 @@ BROWSER_KEYS_BY_NAME = {
     name: key for key, name in otj_log.BROWSER_NAMES.items()
 }
 START_URL = "https://learn.filearn.co.uk/"
-THEME_PATH = Path(__file__).resolve().parent / "gui_theme.txt"
+THEME_PATH = otj_log.APP_DATA_DIR / "gui_theme.txt"
 ALL_BATCHES = "All batches"
 ALL_DATES = "Any date"
 LEGACY_BATCH = "Legacy / unknown"
+DWMWA_SYSTEMBACKDROP_TYPE = 38
+DWMSBT_MAINWINDOW = 2
+
+
+def apply_windows_mica_backdrop(root: Tk) -> bool:
+    if sys.platform != "win32" or sys.getwindowsversion().build < 22000:
+        return False
+    root.update_idletasks()
+    backdrop_type = ctypes.c_int(DWMSBT_MAINWINDOW)
+    result = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+        ctypes.c_void_p(root.winfo_id()),
+        ctypes.c_uint(DWMWA_SYSTEMBACKDROP_TYPE),
+        ctypes.byref(backdrop_type),
+        ctypes.sizeof(backdrop_type),
+    )
+    return result == 0
 
 
 def read_theme_preference(path: Path) -> str:
@@ -118,6 +136,7 @@ class OtjLoggerApp:
 
         self._build_ui()
         self._apply_theme()
+        apply_windows_mica_backdrop(self.root)
         self.refresh_entries()
         self.refresh_history()
         self.root.protocol("WM_DELETE_WINDOW", self._close)
@@ -226,11 +245,17 @@ class OtjLoggerApp:
         )
         self.refresh_button.pack(side="left", padx=(0, 8))
         self.dry_run_button = ttk.Button(
-            actions, text="Dry run: fill one row", command=self.start_dry_run
+            actions,
+            text="Dry run: fill one row",
+            command=self.start_dry_run,
+            style="Accent.TButton",
         )
         self.dry_run_button.pack(side="right")
         self.submit_button = ttk.Button(
-            actions, text="Submit pending rows...", command=self.start_submit
+            actions,
+            text="Submit pending rows...",
+            command=self.start_submit,
+            style="Submit.TButton",
         )
         self.submit_button.pack(side="right", padx=(0, 8))
 
@@ -420,35 +445,63 @@ class OtjLoggerApp:
 
     def _configure_styles(self) -> None:
         style = ttk.Style(self.root)
+        dark = self.theme_name == "dark"
         style.configure("Title.TLabel", font=("Segoe UI", 24, "bold"))
         style.configure("Subtitle.TLabel", font=("Segoe UI", 10))
-        style.configure("TButton", font=("Segoe UI", 9), padding=(12, 8))
+        style.configure("TButton", font=("Segoe UI", 9), padding=(14, 9))
         style.configure("TEntry", padding=(8, 6))
         style.configure(
-            "Treeview", font=("Segoe UI", 9), rowheight=32, borderwidth=0
+            "Treeview", font=("Segoe UI", 9), rowheight=36, borderwidth=0
         )
         style.configure(
             "Treeview.Heading",
             font=("Segoe UI", 9, "bold"),
-            padding=(10, 9),
+            padding=(10, 10),
         )
-
-    def _toggle_theme(self) -> None:
-        self.theme_name = "dark" if self.theme_name == "light" else "light"
-        sv_ttk.set_theme(self.theme_name)
-        self._configure_styles()
-        self.theme_button.configure(
-            text="Switch to light" if self.theme_name == "dark" else "Switch to dark"
+        style.configure(
+            "Accent.TButton",
+            background="#0078d4",
+            foreground="#ffffff",
+            borderwidth=0,
         )
-        self._apply_theme()
-        try:
-            write_theme_preference(THEME_PATH, self.theme_name)
-        except ValueError as exc:
-            messagebox.showerror(
-                "Theme preference not saved", str(exc), parent=self.root
-            )
+        style.map(
+            "Accent.TButton",
+            background=[("active", "#106ebe"), ("disabled", "#7a9fbd")],
+            foreground=[("disabled", "#f2f2f2")],
+        )
+        style.configure(
+            "Submit.TButton",
+            background="#a4262c" if dark else "#c43135",
+            foreground="#ffffff",
+            borderwidth=0,
+        )
+        style.map(
+            "Submit.TButton",
+            background=[("active", "#8e1f24"), ("disabled", "#8b6869")],
+            foreground=[("disabled", "#f2f2f2")],
+        )
 
     def _apply_theme(self) -> None:
+        dark = self.theme_name == "dark"
+        status_colors = (
+            {
+                "pending": ("#1e3a5f", "#bfdbfe"),
+                "confirmed": ("#1f452b", "#bbf7d0"),
+                "review": ("#573619", "#fed7aa"),
+                "duplicate": ("#3f3f46", "#e4e4e7"),
+            }
+            if dark
+            else {
+                "pending": ("#edf5ff", "#174b7f"),
+                "confirmed": ("#edf8ef", "#206437"),
+                "review": ("#fff4e5", "#7a4b00"),
+                "duplicate": ("#f4f4f5", "#52525b"),
+            }
+        )
+        for tag, (background, foreground) in status_colors.items():
+            self.entries.tag_configure(
+                tag, background=background, foreground=foreground
+            )
         self._style_text_widget(self.activity)
 
     def _style_text_widget(self, widget: Text) -> None:
@@ -465,6 +518,21 @@ class OtjLoggerApp:
             highlightbackground="#333333" if dark else "#e5e5e5",
             highlightcolor="#0078d4",
         )
+
+    def _toggle_theme(self) -> None:
+        self.theme_name = "dark" if self.theme_name == "light" else "light"
+        sv_ttk.set_theme(self.theme_name)
+        self._configure_styles()
+        self.theme_button.configure(
+            text="Switch to light" if self.theme_name == "dark" else "Switch to dark"
+        )
+        self._apply_theme()
+        try:
+            write_theme_preference(THEME_PATH, self.theme_name)
+        except ValueError as exc:
+            messagebox.showerror(
+                "Theme preference not saved", str(exc), parent=self.root
+            )
 
     def _browse_csv(self) -> None:
         selected = filedialog.askopenfilename(
@@ -551,6 +619,14 @@ class OtjLoggerApp:
             self.entries.insert(
                 "",
                 END,
+                tags=(
+                    {
+                        "Pending": "pending",
+                        "Confirmed": "confirmed",
+                        "Review required": "review",
+                        "Duplicate": "duplicate",
+                    }[status],
+                ),
                 values=(
                     entry.entry_date.strftime("%d/%m/%Y"),
                     f"{entry.hours}h {entry.minutes}m",
@@ -882,11 +958,12 @@ class OtjLoggerApp:
             pass
 
         profile = (
-            Path(__file__).resolve().parent
+            otj_log.APP_DATA_DIR
             / BROWSER_PROFILE_DIRS[browser_choice]
         )
         port = otj_log.BROWSER_CDP_PORTS[browser_choice]
         try:
+            profile.mkdir(parents=True, exist_ok=True)
             subprocess.Popen(
                 [
                     str(executable),
@@ -896,7 +973,7 @@ class OtjLoggerApp:
                     "--start-maximized",
                     START_URL,
                 ],
-                cwd=str(Path(__file__).resolve().parent),
+                cwd=str(otj_log.APP_DATA_DIR),
             )
         except OSError as exc:
             messagebox.showerror(
@@ -1112,6 +1189,12 @@ class OtjLoggerApp:
 
 def main() -> None:
     root = Tk()
+    try:
+        otj_log.prepare_app_data()
+    except OSError as exc:
+        messagebox.showerror("Could not prepare app data", str(exc), parent=root)
+        root.destroy()
+        return
     OtjLoggerApp(root)
     root.mainloop()
 
