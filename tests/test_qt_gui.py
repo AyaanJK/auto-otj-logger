@@ -1,21 +1,37 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor, QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickItem, QQuickWindow
+from PySide6.QtQuickControls2 import QQuickStyle
+from PySide6.QtTest import QTest
 
 import otj_gui
 import otj_log
 
 
 class QtGuiModelTests(unittest.TestCase):
+    application: QGuiApplication
+
     @classmethod
     def setUpClass(cls) -> None:
-        cls.application = QCoreApplication.instance() or QCoreApplication([])
+        application = QGuiApplication.instance()
+        cls.application = (
+            application
+            if isinstance(application, QGuiApplication)
+            else QGuiApplication([])
+        )
+        QQuickStyle.setStyle("FluentWinUI3")
 
     def test_entry_model_exposes_qml_roles_and_rows(self) -> None:
         model = otj_gui.EntryListModel()
@@ -113,6 +129,67 @@ class QtGuiModelTests(unittest.TestCase):
         )
         self.assertEqual(bridge._history_model.rowCount(), 1)
         self.assertEqual(alerts[-1][0], "Invalid date range")
+
+    def test_fluent_theme_switch_changes_and_saves_theme(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            theme_path = Path(directory) / "gui_theme.txt"
+            theme_path.write_text("dark\n", encoding="utf-8")
+            with (
+                patch.object(otj_gui, "THEME_PATH", theme_path),
+                patch.object(otj_log, "read_entries", return_value=[]),
+                patch.object(otj_log, "read_log", return_value={}),
+                patch.object(otj_log, "read_submission_history", return_value=[]),
+            ):
+                bridge = otj_gui.OtjBridge()
+                engine = QQmlApplicationEngine()
+                engine.rootContext().setContextProperty("backend", bridge)
+                engine.load(QUrl.fromLocalFile(str(otj_gui.QML_PATH)))
+                root_objects = engine.rootObjects()
+                self.assertTrue(root_objects)
+                window_object = root_objects[0]
+                if not isinstance(window_object, QQuickWindow):
+                    self.fail("QML root object is not a Quick window")
+                window = window_object
+                window.show()
+                self.application.processEvents()
+
+                theme_switch = window.findChild(QQuickItem, "themeSwitch")
+                scroll_view = window.findChild(QQuickItem, "loggerScroll")
+                page_content = window.findChild(QQuickItem, "loggerScrollContent")
+                if theme_switch is None:
+                    self.fail("Theme switch is missing")
+                if scroll_view is None:
+                    self.fail("Logger scroll view is missing")
+                if page_content is None:
+                    self.fail("Logger scroll content is missing")
+                self.assertGreater(scroll_view.width(), 700)
+                self.assertGreaterEqual(
+                    page_content.width(), scroll_view.width() - 24
+                )
+                self.assertEqual(QQuickStyle.name(), "FluentWinUI3")
+
+                position = theme_switch.mapToScene(
+                    theme_switch.boundingRect().center()
+                ).toPoint()
+                QTest.mouseClick(
+                    window,
+                    Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier,
+                    position,
+                )
+                self.application.processEvents()
+
+                self.assertEqual(bridge.theme, "light")
+                self.assertFalse(theme_switch.property("checked"))
+                self.assertEqual(theme_path.read_text(encoding="utf-8").strip(), "light")
+                self.assertFalse(window.property("darkMode"))
+                self.assertEqual(window.color(), QColor("#F3F3F3"))
+                color_scheme = self.application.styleHints().colorScheme()
+                if color_scheme != Qt.ColorScheme.Unknown:
+                    self.assertEqual(color_scheme, Qt.ColorScheme.Light)
+                window.close()
+                engine.deleteLater()
+                self.application.processEvents()
 
 
 if __name__ == "__main__":

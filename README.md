@@ -12,8 +12,8 @@ type `YES` to confirm.
 
 ## Features
 
-- Animated Qt Quick interface with a Fluent-inspired visual style, light/dark
-  themes, and a native Mica backdrop on supported Windows 11 builds.
+- Qt Quick interface using Qt's FluentWinUI3 style, with light/dark themes and
+  a native Mica backdrop on supported Windows 11 builds.
 - CSV/XLSX validation and a preview of entries and their submission status.
 - Dedicated Microsoft Edge and Brave browser profiles, with Edge selected by
   default when it is installed.

@@ -27,9 +27,10 @@ from PySide6.QtCore import (
     Slot,
     QUrl,
 )
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
+from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 import otj_log
@@ -211,6 +212,7 @@ class OtjBridge(QObject):
         except ValueError as exc:
             self._theme = "light"
             self._startup_alerts.append(("Theme preference error", str(exc)))
+        self._apply_color_scheme()
 
         self._entry_file = str(otj_log.EXAMPLE_XLSX_PATH)
         default_browser = "edge" if EDGE_DEFAULT.is_file() else "brave"
@@ -385,14 +387,32 @@ class OtjBridge(QObject):
             self._limit = value
             self.limitChanged.emit()
 
-    @Slot()
-    def toggleTheme(self) -> None:
-        self._theme = "dark" if self._theme == "light" else "light"
+    @Slot(str)
+    def setTheme(self, theme: str) -> None:
+        if theme not in {"light", "dark"}:
+            self._raise_alert("Unsupported theme", "Choose light or dark appearance.")
+            return
+        if theme == self._theme:
+            return
+        self._theme = theme
+        self._apply_color_scheme()
         self.themeChanged.emit()
         try:
             write_theme_preference(THEME_PATH, self._theme)
         except ValueError as exc:
             self._raise_alert("Theme preference not saved", str(exc))
+
+    @Slot()
+    def toggleTheme(self) -> None:
+        self.setTheme("dark" if self._theme == "light" else "light")
+
+    def _apply_color_scheme(self) -> None:
+        application = QGuiApplication.instance()
+        if isinstance(application, QGuiApplication):
+            color_scheme = (
+                Qt.ColorScheme.Dark if self._theme == "dark" else Qt.ColorScheme.Light
+            )
+            application.styleHints().setColorScheme(color_scheme)
 
     @Slot()
     def browseEntryFile(self) -> None:
@@ -954,7 +974,8 @@ class OtjBridge(QObject):
 def main() -> int:
     application = QApplication(sys.argv)
     application.setApplicationName("Auto OTJ Logger")
-    application.setFont(QFont("Segoe UI", 10))
+    application.setFont(QFont("Segoe UI Variable", 10))
+    QQuickStyle.setStyle("FluentWinUI3")
     try:
         otj_log.prepare_app_data()
     except OSError as exc:
