@@ -29,19 +29,67 @@ jobs:
 
       - name: Build standalone executable
         run: >-
-          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          python -m PyInstaller --noconfirm --clean --onedir --windowed
           --name AutoOTJLogger
           --add-data "otj_entries_example.xlsx;."
+          --add-data "otj_ui.qml;."
           --collect-all playwright
-          --collect-all sv_ttk
+          --collect-all PySide6
+          --collect-all shiboken6
           --collect-all openpyxl
           otj_gui.py
 
-      - name: Upload executable build
+      - name: Add Qt notices and create release ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $qtVersion = python -c "from PySide6.QtCore import qVersion; print(qVersion())"
+          $pysideVersion = python -c "import PySide6; print(PySide6.__version__)"
+          $shibokenVersion = python -c "import shiboken6; print(shiboken6.__version__)"
+          $qtParts = $qtVersion.Split(".")
+          $qtRelease = "$($qtParts[0]).$($qtParts[1])"
+          $appFolder = "dist\AutoOTJLogger"
+          $sourceNotice = @"
+          Auto OTJ Logger includes PySide6-Essentials, Shiboken6, and Qt libraries.
+          The Qt for Python and Qt components are distributed under their applicable
+          open-source licenses. See licenses\LGPL-3.0.txt and Qt's licensing guide:
+          https://www.qt.io/development/open-source-lgpl-obligations
+
+          Versions in this build:
+            PySide6: $pysideVersion
+            Shiboken6: $shibokenVersion
+            Qt: $qtVersion
+
+          Corresponding source archives:
+            PySide6 and Shiboken6:
+            https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-$pysideVersion-src/
+            Qt modules:
+            https://download.qt.io/official_releases/qt/$qtRelease/$qtVersion/submodules/
+
+          The Qt runtime files are distributed separately in _internal. Keep the
+          application folder intact; those libraries can be replaced when relinking.
+          "@
+          New-Item -ItemType Directory -Force -Path "$appFolder\licenses" | Out-Null
+          Copy-Item licenses\LGPL-3.0.txt "$appFolder\licenses\LGPL-3.0.txt"
+          $sourceNotice | Set-Content -Path "$appFolder\THIRD_PARTY_NOTICES.txt" -Encoding utf8
+          @'
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          app_folder = Path("dist/AutoOTJLogger")
+          archive_path = Path("dist/AutoOTJLogger-windows.zip")
+          with ZipFile(archive_path, "w", compression=ZIP_DEFLATED, compresslevel=6) as archive:
+              for file_path in sorted(app_folder.rglob("*")):
+                  if file_path.is_file():
+                      archive.write(file_path, file_path.relative_to(app_folder).as_posix())
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Could not create the release ZIP." }
+
+      - name: Upload Windows release package
         uses: actions/upload-artifact@v4
         with:
           name: AutoOTJLogger-windows
-          path: dist/AutoOTJLogger.exe
+          path: dist/AutoOTJLogger-windows.zip
           if-no-files-found: error
 
   release:
@@ -61,4 +109,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: dist/AutoOTJLogger.exe
+          files: dist/AutoOTJLogger-windows.zip

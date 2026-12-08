@@ -12,8 +12,8 @@ type `YES` to confirm.
 
 ## Features
 
-- Windows 11-inspired interface with light/dark themes and a native Mica
-  backdrop on supported Windows 11 builds.
+- Animated Qt Quick interface with a Fluent-inspired visual style, light/dark
+  themes, and a native Mica backdrop on supported Windows 11 builds.
 - CSV/XLSX validation and a preview of entries and their submission status.
 - Dedicated Microsoft Edge and Brave browser profiles, with Edge selected by
   default when it is installed.
@@ -33,10 +33,11 @@ type `YES` to confirm.
 
 1. Open the repository's
    [**Releases** page](https://github.com/AyaanJK/auto-otj-logger/releases) and
-   download `AutoOTJLogger.exe` from the latest release.
-2. Run the downloaded executable. Python is not required. The app creates its
-   local files under `%LOCALAPPDATA%\Auto OTJ Logger` and copies in the example
-   workbook on first launch.
+   download `AutoOTJLogger-windows.zip` from the latest release.
+2. Extract the ZIP to a folder and run `AutoOTJLogger.exe` from that folder.
+   Keep the `_internal` folder beside the executable. Python is not required.
+   The app creates its local files under `%LOCALAPPDATA%\Auto OTJ Logger` and
+   copies in the example workbook on first launch.
 3. Add entries to the `Entries` worksheet in that workbook, or choose another
    CSV/XLSX file with **Browse...**. The example workbook is a blank template.
 4. Check the selected entries file and browser. Choose **Start dedicated browser
@@ -51,7 +52,9 @@ type `YES` to confirm.
 
 The executable is not code-signed, so Windows SmartScreen may show a warning
 the first time it is run. Download executables only from releases published by
-this repository.
+this repository. Release archives include Qt third-party notices and the LGPL
+license text; open **About and licenses** in the sidebar for the in-app notice.
+The Qt runtime libraries remain separate in `_internal`.
 
 ## Run from source
 
@@ -61,7 +64,8 @@ installs the dependencies from `requirements.txt`, then starts the GUI.
 ## Publishing a Windows release
 
 Push a version tag such as `v1.0.0` to run the Windows build and tests; the
-workflow attaches `AutoOTJLogger.exe` to the GitHub release automatically.
+workflow attaches `AutoOTJLogger-windows.zip` to the GitHub release
+automatically.
 Manually running the workflow creates an Actions artifact without publishing a
 release.
 
