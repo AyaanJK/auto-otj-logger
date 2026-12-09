@@ -82,7 +82,11 @@ class UninstallerTests(unittest.TestCase):
             manifest_path = write_install_manifest(install_dir)
             files = read_install_manifest(install_dir)
 
-            self.assertEqual(manifest_path, install_dir / MANIFEST_RELATIVE_PATH)
+            self.assertTrue(
+                os.path.samefile(
+                    manifest_path, install_dir / MANIFEST_RELATIVE_PATH
+                )
+            )
             self.assertIn("AutoOTJLogger.exe", files)
             self.assertIn("AutoOTJLoggerUninstall.exe", files)
             self.assertIn("_internal/runtime.dll", files)
