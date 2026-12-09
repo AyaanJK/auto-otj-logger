@@ -52,9 +52,25 @@ type `YES` to confirm.
 
 The executable is not code-signed, so Windows SmartScreen may show a warning
 the first time it is run. Download executables only from releases published by
-this repository. Release archives include Qt third-party notices and the LGPL
-license text; open **About and licenses** in the sidebar for the in-app notice.
-The Qt runtime libraries remain separate in `_internal`.
+this repository. Release archives include Qt/Tk license notices and the LGPL
+license text. Open **About and licenses** in the sidebar for the app's in-app
+notice. The Qt runtime libraries remain separate in `_internal`.
+
+## Uninstall
+
+Close Auto OTJ Logger and its dedicated Edge or Brave window, then run
+`AutoOTJLoggerUninstall.exe` from the extracted app folder. Choose to remove all
+local data or keep submission history and duplicate protection. The keep option
+preserves `submission_history.csv` and `submitted.log` under
+`%LOCALAPPDATA%\Auto OTJ Logger`; the history file includes full submission
+descriptions. Entry files, browser profiles, settings, and diagnostic files are
+removed in either mode.
+
+The uninstaller also removes files from the extracted app folder that are listed
+in its package manifest. Any extra files you added to that folder are left
+untouched, and the folder remains if it is not empty. This uninstaller is for the
+packaged Windows release; source checkouts keep their data beside the source
+files.
 
 ## Run from source
 

@@ -39,6 +39,15 @@ jobs:
           --collect-all openpyxl
           otj_gui.py
 
+      - name: Build standalone uninstaller
+        run: >-
+          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          --name AutoOTJLoggerUninstall
+          --distpath dist\AutoOTJLogger
+          --workpath build\uninstaller
+          --specpath build\uninstaller
+          otj_uninstall.py
+
       - name: Add Qt notices and create release ZIP
         shell: pwsh
         run: |
@@ -68,10 +77,32 @@ jobs:
 
           The Qt runtime files are distributed separately in _internal. Keep the
           application folder intact; those libraries can be replaced when relinking.
+
+          Auto OTJ Logger Uninstall uses Tkinter with Tcl/Tk libraries.
+          See licenses\Tk-license.terms for the bundled Tk license.
           "@
           New-Item -ItemType Directory -Force -Path "$appFolder\licenses" | Out-Null
           Copy-Item licenses\LGPL-3.0.txt "$appFolder\licenses\LGPL-3.0.txt"
+          @'
+          from pathlib import Path
+          import shutil
+          import sys
+
+          source = Path(sys.base_prefix) / "tcl"
+          candidates = sorted(source.glob("tk*/license.terms"))
+          if not candidates:
+              raise SystemExit("Could not locate the Tcl/Tk license terms.")
+          shutil.copy2(candidates[0], Path("dist/AutoOTJLogger/licenses/Tk-license.terms"))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Could not copy the Tk license terms." }
           $sourceNotice | Set-Content -Path "$appFolder\THIRD_PARTY_NOTICES.txt" -Encoding utf8
+          @'
+          from pathlib import Path
+          from otj_uninstall import write_install_manifest
+
+          write_install_manifest(Path("dist/AutoOTJLogger"))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Could not write the uninstall manifest." }
           @'
           from pathlib import Path
           from zipfile import ZIP_DEFLATED, ZipFile
